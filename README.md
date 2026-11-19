@@ -210,6 +210,28 @@ written, so the running args stay. Cinder's `csi-cinder-sc-delete` /
 Switching `cinder_csi_enabled` / `cloud_provider_enabled` off is not applied
 while Cinder PersistentVolumes / LoadBalancer Services still depend on them.
 
+### Cinder volume attach limit
+
+Each volume Nova hot-attaches as virtio-blk takes one PCI slot (i440fx) or
+PCIe root port (q35); the 25th attach on a stock node fails as
+`No more available PCI slots`, which cinder-csi only reports as an attach
+timeout. The scheduler respects the limit the node plugin advertises in
+`CSINode.spec.drivers[].allocatable.count`:
+
+- **Chart ≥ 2.33 (Kubernetes ≥ 1.33)** — `kube-os-config` probes the node
+  (root disk bus, used slots/ports, CSI volumes already attached) and writes
+  `/etc/kubernetes/cinder-csi/node.conf`; the node plugin reads it as a second
+  `--cloud-config`. virtio-blk nodes get their free slots (24 with the
+  containerd volume, 25 without); nodes whose root is not virtio-blk attach on
+  virtio-scsi and get 64. While the node's CSINode does not publish its value,
+  each reconcile restarts the local node plugin (kubelet reads it only at
+  plugin registration).
+- **Older charts / unknown topology** — the chart secret's
+  `[BlockStorage] node-volume-attach-limit` fallback applies (24, 23 with an
+  etcd volume); on charts < 2.33 master-0 restarts the stale node plugins on
+  the reconcile after the secret carries it. This single value does not see
+  per-node extras (GPU passthrough, extra NICs), which cost one slot each.
+
 ## Runtime and GPU Operator updates
 
 Normal bootstrap runs apply the current runtime configuration and version map

@@ -181,7 +181,7 @@ internal/
     worker-certs/           Worker cert generation via Magnum API (2 certs, parallel signing)
     cert-api-manager/       CA key for controller-manager cert signing
     etcd-config/            Etcd: volume, service, etcdctl, learner join/rejoin/scale-down, day-2 (defrag/alarms)
-    kube-os-config/         OpenStack cloud-config rendering
+    kube-os-config/         OpenStack cloud-config rendering, per-node cinder-csi attach limit (csilimit.go)
     admin-kubeconfig/       Admin kubeconfig generation (root + core/ubuntu user)
     kubecommon/             Shared helpers: CNI, sysctl, kubeconfig, kubelet config
     kube-master-config/     Master: services, kubeconfigs, Keystone webhook

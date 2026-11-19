@@ -12,6 +12,7 @@ import (
 	"github.com/ventus-ag/magnum-bootstrap/internal/config"
 	"github.com/ventus-ag/magnum-bootstrap/internal/host"
 	"github.com/ventus-ag/magnum-bootstrap/internal/hostresource"
+	clustercindercsi "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cinder-csi"
 	"github.com/ventus-ag/magnum-bootstrap/internal/moduleapi"
 	"github.com/ventus-ag/magnum-bootstrap/provider/hostsdk"
 )
@@ -86,15 +87,53 @@ func (Module) Run(_ context.Context, cfg config.Config, req moduleapi.Request) (
 		changes = append(changes, fileResult.Changes...)
 	}
 
+	limit, limitKnown := newCSILimitProbe(cfg).limit()
+	if req.Logger != nil {
+		if limitKnown {
+			req.Logger.Infof("kube-os-config: cinder-csi node volume attach limit %d", limit)
+		} else {
+			req.Logger.Infof("kube-os-config: cinder-csi node volume attach limit unknown, using chart fallback")
+		}
+	}
+	csiConf := csiNodeConfig(cfg, limit, limitKnown)
+	csiChanges, err := applyCSINodeConfig(executor, csiConf)
+	if err != nil {
+		return moduleapi.Result{}, err
+	}
+	changes = append(changes, csiChanges...)
+	var warnings []string
+	if csiConf != "" && req.Apply {
+		change, err := ensureCSINodePluginLimit(cfg, executor, limit)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("kube-os-config: restart cinder-csi node plugin for attach limit %d: %v", limit, err))
+		} else if change != nil {
+			changes = append(changes, *change)
+		}
+	}
+
 	return moduleapi.Result{
-		Changes: changes,
+		Changes:  changes,
+		Warnings: warnings,
 		Outputs: map[string]string{
 			"cloudConfigPath": "/etc/kubernetes/cloud-config",
 			"occmConfigPath":  "/etc/kubernetes/cloud-config-occm",
 			"cloudConfig":     cloudConfig,
 			"occmConfig":      occmConfig,
+			"csiVolumeLimit":  fmt.Sprint(limit),
 		},
 	}, nil
+}
+
+func applyCSINodeConfig(executor *host.Executor, content string) ([]host.Change, error) {
+	dirResult, err := (hostresource.DirectorySpec{Path: clustercindercsi.NodeConfigDir, Mode: 0o755}).Apply(executor)
+	if err != nil {
+		return nil, err
+	}
+	fileResult, err := (hostresource.FileSpec{Path: clustercindercsi.NodeConfigPath, Mode: 0o644, Content: []byte(content), Absent: content == ""}).Apply(executor)
+	if err != nil {
+		return nil, err
+	}
+	return append(dirResult.Changes, fileResult.Changes...), nil
 }
 
 // Destroy removes OpenStack cloud config files.
@@ -106,6 +145,7 @@ func (Module) Destroy(_ context.Context, _ config.Config, req moduleapi.Request)
 	_ = os.Remove("/etc/kubernetes/kube_openstack_config")
 	_ = os.Remove("/etc/kubernetes/cloud-config-occm")
 	_ = os.Remove("/etc/kubernetes/ca-bundle.crt")
+	_ = os.Remove(clustercindercsi.NodeConfigPath)
 
 	return nil
 }
@@ -193,6 +233,17 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 		if _, err := hostsdk.RegisterFileSpec(ctx, name+"-"+file.name, fileSpec, fileOpts...); err != nil {
 			return nil, err
 		}
+	}
+
+	csiDir, err := hostsdk.RegisterDirectorySpec(ctx, name+"-csi-dir", hostresource.DirectorySpec{Path: clustercindercsi.NodeConfigDir, Mode: 0o755}, hostresource.ChildResourceOptionsWithDeps(res, opts, dirRes)...)
+	if err != nil {
+		return nil, err
+	}
+	limit, limitKnown := newCSILimitProbe(cfg).limit()
+	csiConf := csiNodeConfig(cfg, limit, limitKnown)
+	csiFile := hostresource.FileSpec{Path: clustercindercsi.NodeConfigPath, Mode: 0o644, Content: []byte(csiConf), Absent: csiConf == ""}
+	if _, err := hostsdk.RegisterFileSpec(ctx, name+"-csi-node-config", csiFile, hostresource.ChildResourceOptionsWithDeps(res, opts, csiDir)...); err != nil {
+		return nil, err
 	}
 
 	if err := ctx.RegisterResourceOutputs(res, pulumi.Map{

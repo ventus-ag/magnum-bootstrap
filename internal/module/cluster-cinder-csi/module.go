@@ -2,8 +2,6 @@ package clustercindercsi
 
 import (
 	"context"
-	"strconv"
-	"strings"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
@@ -55,17 +53,26 @@ func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request)
 		live, _ := liveStorageClasses(executor)
 		_, warning = defaultStorageClass(cfg.Shared.CinderCSIDefaultStorageClass, live)
 	}
+	var result moduleapi.Result
 	if req.Apply {
 		clusterhelm.AdoptHelmRelease(executor, "cinder-csi", "kube-system")
 		clusterhelm.CleanupFailedRelease(executor, "cinder-csi", "kube-system")
+		if !nodeLocalLimitChart(config.LookupByKubeVersion(cinderCSIChartVersions, cfg.Shared.KubeVersion)) {
+			change, err := ensureStaticLimitApplied(executor, fallbackVolumeLimit(cfg))
+			if err != nil {
+				result.Warnings = append(result.Warnings, "cluster-cinder-csi: apply volume attach limit: "+err.Error())
+			} else if change != nil {
+				result.Changes = append(result.Changes, *change)
+			}
+		}
 	}
-	if warning == "" {
-		return moduleapi.Result{}, nil
+	if warning != "" {
+		if req.Logger != nil {
+			req.Logger.Warnf("cluster-cinder-csi: %s", warning)
+		}
+		result.Warnings = append(result.Warnings, "cluster-cinder-csi: "+warning)
 	}
-	if req.Logger != nil {
-		req.Logger.Warnf("cluster-cinder-csi: %s", warning)
-	}
-	return moduleapi.Result{Warnings: []string{"cluster-cinder-csi: " + warning}}, nil
+	return result, nil
 }
 
 func cinderEnabled(cfg config.Config) bool {
@@ -75,15 +82,7 @@ func cinderEnabled(cfg config.Config) bool {
 // cinderChartNewStyle returns true for chart versions >= 2.33.0 which use
 // /etc/config/ as the cloud-config base path instead of /etc/kubernetes/.
 func cinderChartNewStyle(chartVersion string) bool {
-	parts := strings.SplitN(chartVersion, ".", 3)
-	if len(parts) < 2 {
-		return false
-	}
-	minor, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return false
-	}
-	return minor >= 33
+	return chartMinor(chartVersion) >= 33
 }
 
 func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatParamsComponent, opts ...pulumi.ResourceOption) (pulumi.Resource, error) {
@@ -137,6 +136,53 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 	// CA cert is mounted at a path that doesn't overlap with either base.
 	cacertMount := "/etc/cacert/ca-bundle.crt"
 
+	pluginVolumes := []interface{}{
+		map[string]interface{}{
+			"name": "cacert",
+			"hostPath": map[string]interface{}{
+				"path": "/etc/kubernetes/ca-bundle.crt",
+				"type": "File",
+			},
+		},
+	}
+	pluginVolumeMounts := []interface{}{
+		map[string]interface{}{
+			"name":      "cacert",
+			"mountPath": cacertMount,
+			"readOnly":  true,
+		},
+		map[string]interface{}{
+			"name":      "cloud-config",
+			"mountPath": cloudConfigMount,
+			"readOnly":  true,
+		},
+	}
+	nodePlugin := map[string]interface{}{
+		"affinity":     map[string]interface{}{},
+		"nodeSelector": map[string]interface{}{},
+		"tolerations": []interface{}{
+			map[string]interface{}{
+				"operator": "Exists",
+			},
+		},
+		"kubeletDir": "/var/lib/kubelet",
+	}
+	if nodeLocalLimitChart(chartVersion) {
+		pluginVolumes = append(pluginVolumes, map[string]interface{}{
+			"name": "node-cloud-config",
+			"hostPath": map[string]interface{}{
+				"path": NodeConfigDir,
+				"type": "DirectoryOrCreate",
+			},
+		})
+		pluginVolumeMounts = append(pluginVolumeMounts, map[string]interface{}{
+			"name":      "node-cloud-config",
+			"mountPath": nodeConfigMount,
+			"readOnly":  true,
+		})
+		nodePlugin["extraArgs"] = `- "--cloud-config=` + nodeConfigMount + `/node.conf"`
+	}
+
 	_, err := clusterhelm.DeployHelmRelease(ctx, name+"-chart", clusterhelm.HelmReleaseArgs{
 		ReleaseName: "cinder-csi",
 		Namespace:   "kube-system",
@@ -180,27 +226,8 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 					"image": map[string]interface{}{
 						"repository": pluginPrefix + "cinder-csi-plugin",
 					},
-					"volumes": []interface{}{
-						map[string]interface{}{
-							"name": "cacert",
-							"hostPath": map[string]interface{}{
-								"path": "/etc/kubernetes/ca-bundle.crt",
-								"type": "File",
-							},
-						},
-					},
-					"volumeMounts": []interface{}{
-						map[string]interface{}{
-							"name":      "cacert",
-							"mountPath": cacertMount,
-							"readOnly":  true,
-						},
-						map[string]interface{}{
-							"name":      "cloud-config",
-							"mountPath": cloudConfigMount,
-							"readOnly":  true,
-						},
-					},
+					"volumes":      pluginVolumes,
+					"volumeMounts": pluginVolumeMounts,
 					"controllerPlugin": map[string]interface{}{
 						"nodeSelector": map[string]interface{}{
 							"node-role.kubernetes.io/" + roleName: "",
@@ -220,16 +247,7 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 							},
 						},
 					},
-					"nodePlugin": map[string]interface{}{
-						"affinity":     map[string]interface{}{},
-						"nodeSelector": map[string]interface{}{},
-						"tolerations": []interface{}{
-							map[string]interface{}{
-								"operator": "Exists",
-							},
-						},
-						"kubeletDir": "/var/lib/kubelet",
-					},
+					"nodePlugin": nodePlugin,
 				},
 			},
 			"secret": map[string]interface{}{
@@ -239,12 +257,12 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 				"filename":  "cloud.conf",
 				"name":      "cinder-csi-cloud-config",
 				"data": map[string]interface{}{
-					"cloud.conf": "[Global]\nauth-url=" + cfg.Shared.AuthURL +
-						"\nuser-id=" + cfg.Shared.TrusteeUserID +
-						"\npassword=" + cfg.Shared.TrusteePassword +
-						"\ntrust-id=" + cfg.Shared.TrustID +
-						"\nregion=" + cfg.Shared.RegionName +
-						"\nca-file=" + cacertMount,
+					"cloud.conf": cloudConfWithLimit("[Global]\nauth-url="+cfg.Shared.AuthURL+
+						"\nuser-id="+cfg.Shared.TrusteeUserID+
+						"\npassword="+cfg.Shared.TrusteePassword+
+						"\ntrust-id="+cfg.Shared.TrustID+
+						"\nregion="+cfg.Shared.RegionName+
+						"\nca-file="+cacertMount, fallbackVolumeLimit(cfg)),
 				},
 			},
 			"storageClass":      storageClassValues(defaultClass),
