@@ -1004,38 +1004,17 @@ func (r *runner) ensureSettled(ctx context.Context) error {
 // proceeding to waitStatus. Kept short so a genuine no-op doesn't stall.
 const transitionWindow = 3 * time.Minute
 
-// waitTransition confirms the just-triggered op actually started — i.e. the
-// status moved to *_IN_PROGRESS or updated_at advanced past the pre-trigger
-// snapshot. This defeats the stale-*_COMPLETE race: Magnum status lags a trigger
-// by a few seconds, so polling for UPDATE_COMPLETE immediately can match the
-// PREVIOUS completion and return before the op even began.
-func (r *runner) waitTransition(ctx context.Context, before *clusters.Cluster) error {
-	if before == nil {
-		return nil // no snapshot — skip straight to completion wait
+// waitTransition confirms the just-triggered op actually started (status
+// *_IN_PROGRESS). This defeats the stale-*_COMPLETE race: an accepted action
+// is cast, and a fork before the update claim shows it only once the conductor
+// has prepared the stack update, a minute or more later; polling for
+// UPDATE_COMPLETE at once matches the PREVIOUS completion.
+func (r *runner) waitTransition(ctx context.Context) error {
+	started, err := r.waitStarted(ctx, transitionWindow)
+	if err == nil && !started {
+		r.log("update did not visibly transition within %s — proceeding to completion wait", transitionWindow)
 	}
-	deadline := time.Now().Add(transitionWindow)
-	for {
-		c, err := r.getCluster(ctx)
-		if err == nil {
-			switch {
-			case strings.HasSuffix(c.Status, "_FAILED"):
-				return fmt.Errorf("cluster entered %s: %s %v", c.Status, c.StatusReason, c.Faults)
-			case strings.HasSuffix(c.Status, "_IN_PROGRESS"):
-				return nil
-			case c.UpdatedAt.After(before.UpdatedAt):
-				return nil // already advanced (fast op)
-			}
-		}
-		if time.Now().After(deadline) {
-			r.log("update did not visibly transition within %s — proceeding to completion wait", transitionWindow)
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
-		}
-	}
+	return err
 }
 
 // rpcStartWindow bounds the wait for an action whose RPC reply timed out.
@@ -1073,7 +1052,7 @@ func (r *runner) waitStarted(ctx context.Context, window time.Duration) (bool, e
 
 // runMutation is the robust wrapper EVERY mutating op goes through:
 //
-//	ensureSettled → snapshot → trigger (retry on busy/transient) →
+//	ensureSettled → trigger (retry on busy/transient) →
 //	waitTransition → waitStatus(UPDATE_COMPLETE) → verifyBundle
 //
 // disruptive controls whether the verify bundle also runs the SA-consistency
@@ -1095,7 +1074,6 @@ func (r *runner) runMutationNoBundle(ctx context.Context, name string, trigger f
 	if err := r.ensureSettled(ctx); err != nil {
 		return fmt.Errorf("pre-op settle: %w", err)
 	}
-	before, _ := r.getCluster(ctx)
 
 	const maxAttempts = 5
 	triggered := false
@@ -1139,7 +1117,7 @@ func (r *runner) runMutationNoBundle(ctx context.Context, name string, trigger f
 		return fmt.Errorf("trigger not accepted after %d attempts", maxAttempts)
 	}
 
-	if err := r.waitTransition(ctx, before); err != nil {
+	if err := r.waitTransition(ctx); err != nil {
 		return fmt.Errorf("wait for update to start: %w", err)
 	}
 	if err := r.waitStatus(ctx, "UPDATE_COMPLETE"); err != nil {

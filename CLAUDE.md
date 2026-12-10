@@ -821,10 +821,13 @@ objects) → `ensureSettled`. Without the fast-timer patch a scale-down waits th
 ~10m chart defaults.
 
 **Robustness (`runMutation` in cluster.go):** every mutating op goes
-`ensureSettled` → snapshot → trigger (retry on busy/transient) → `waitTransition`
+`ensureSettled` → trigger (retry on busy/transient) → `waitTransition`
 → `waitStatus(UPDATE_COMPLETE)` → `verifyBundle`. This fixes the chained-op race
 where `waitStatus` matched a *stale* `*_COMPLETE` and the next op hit a busy
-cluster (`400 "...status is UPDATE_IN_PROGRESS is not supported"`). A 500
+cluster (`400 "...status is UPDATE_IN_PROGRESS is not supported"`).
+`waitTransition` waits (3 min) for `*_IN_PROGRESS` only: health polling bumps
+`updated_at`, and an accepted cast upgrade showed the old `UPDATE_COMPLETE` for
+60–90 s until fork commit c0d2b425 (update claim) made it show at once. A 500
 `Timed out waiting for a reply` (a synchronous action — upgrade before fork
 commit a8d673c5 — outliving its RPC reply while the conductor still runs it) is
 not re-sent: the driver waits up to 4 min for `*_IN_PROGRESS` and takes it as
