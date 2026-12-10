@@ -57,8 +57,10 @@ type Request struct {
 // DisruptiveServiceCycleNeeded reports whether stop-services/start-services
 // should perform the disruptive node drain/stop/start cycle. This is fully
 // state-driven: the cycle is needed only when an already-converged node is
-// moving to a new Kubernetes version. A fresh node (PreviousKubeTag == "") has
-// no workloads to drain and nothing prior to disrupt; an unchanged tag means no
+// moving to a new Kubernetes version, or is adopted from the bash-era scripts
+// (PreviousKubeTag "bash-era", see app.previousKubeTag). A fresh node
+// (PreviousKubeTag == "") has no workloads to drain and nothing prior to
+// disrupt; an unchanged tag means no
 // version change to apply. A resize never drains existing nodes (they keep
 // running), and a newly added node enters via the fresh-node branch — so no
 // IS_UPGRADE / IS_RESIZE flag is consulted.

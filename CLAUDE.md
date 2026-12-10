@@ -387,6 +387,9 @@ based on current vs desired state.
 - Helm releases use `ForceUpdate` + `Replace` to adopt existing releases
 - Config parser handles both `parseBool` (default false) and `!parseFalse` (default true)
   matching bash semantics for each field
+- First run on a bash-era node (no run journal, kubelet unit present) takes the
+  upgrade's cordon/drain service cycle: `app.previousKubeTag` reports it as
+  `bash-era`, never a KUBE_TAG
 
 ### Helm upgrade recovery (reconciler retry loop)
 After a failed `pulumi up`, `internal/reconcile/reconciler.go` parses the Helm
