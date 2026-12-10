@@ -63,6 +63,8 @@ var knownOps = map[string]bool{
 	"scheduler-scoring":     true,
 	"toggle-settings":       true,
 	"toggle-os-autoupgrade": true,
+	// private-mode: floating IPs off and on again (see private_mode.go).
+	"private-mode": true,
 }
 
 // parseOps parses a comma-separated op list. Each token is "name" or "name=N".
@@ -177,7 +179,7 @@ var scenarios = map[string]scenarioDef{
 	},
 	"multinode": {
 		masters: 3, workers: 2,
-		ops: "set-component-args,toggle-settings,toggle-os-autoupgrade,add-nodepool=2,nodepool-metadata,resize-workers=3,resize-nodepool=3,resize-workers=2,resize-nodepool=1,scheduler-scoring,resize-flavor,upgrade,ca-rotate,ca-rotate,upgrade,upgrade,ca-rotate,post-rotate,del-nodepool,clear-component-args",
+		ops: "set-component-args,toggle-settings,toggle-os-autoupgrade,add-nodepool=2,nodepool-metadata,private-mode,resize-workers=3,resize-nodepool=3,resize-workers=2,resize-nodepool=1,scheduler-scoring,resize-flavor,upgrade,ca-rotate,ca-rotate,upgrade,upgrade,ca-rotate,post-rotate,del-nodepool,clear-component-args",
 		// 3-master coverage: the 3 `upgrade` ops climb 1.31→1.32→1.33 (see
 		// climbLadder) so multimaster upgrades exercise real minor bumps.
 		upgradeLadder: climbLadder,
@@ -186,10 +188,11 @@ var scenarios = map[string]scenarioDef{
 	// formation (3 members from scratch behind the control-plane LB VIP), then a
 	// CA rotation through the concurrent dual-CA barrier and an SA-consistency
 	// check across all three apiservers. This is the reliable multi-master gate
-	// the TCG FCoS tier cannot be.
+	// the TCG FCoS tier cannot be. private-mode runs here for its return to
+	// floating IPs: every master re-signs and restarts its control plane.
 	"multimaster": {
 		masters: 3, workers: 1,
-		ops: "cloud-smoke,ca-rotate,verify-sa",
+		ops: "cloud-smoke,private-mode,ca-rotate,verify-sa",
 	},
 	// multimaster-scale — fast per-PR SCALE 1->3 coverage: create a single-master
 	// cluster then resize the master nodegroup to 3, exercising the sequential

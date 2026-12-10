@@ -106,6 +106,20 @@ type nodeAddr struct {
 // so a node that exists but is not yet registered (e.g. a failed config deploy)
 // is still captured.
 func (r *runner) clusterNodeIPs(ctx context.Context) ([]nodeAddr, error) {
+	srvs, err := r.clusterServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []nodeAddr
+	for _, s := range srvs {
+		if ip := pickServerIP(s.Addresses); ip != "" {
+			out = append(out, nodeAddr{name: s.Name, ip: ip})
+		}
+	}
+	return out, nil
+}
+
+func (r *runner) clusterServers(ctx context.Context) ([]servers.Server, error) {
 	nova, err := r.computeClient()
 	if err != nil {
 		return nil, err
@@ -147,19 +161,20 @@ func (r *runner) clusterNodeIPs(ctx context.Context) ([]nodeAddr, error) {
 			}
 		}
 	}
-	var out []nodeAddr
-	for _, s := range srvs {
-		if ip := pickServerIP(s.Addresses); ip != "" {
-			out = append(out, nodeAddr{name: s.Name, ip: ip})
-		}
-	}
-	return out, nil
+	return srvs, nil
 }
 
 // pickServerIP extracts a reachable IP from a Nova server's Addresses map,
 // preferring a floating address and falling back to the first fixed one.
 func pickServerIP(addresses map[string]any) string {
-	var fixed string
+	floating, fixed := serverAddrs(addresses)
+	if floating != "" {
+		return floating
+	}
+	return fixed
+}
+
+func serverAddrs(addresses map[string]any) (floating, fixed string) {
 	for _, v := range addresses {
 		list, ok := v.([]any)
 		if !ok {
@@ -174,21 +189,16 @@ func pickServerIP(addresses map[string]any) string {
 			if addr == "" {
 				continue
 			}
-			switch asString(m["OS-EXT-IPS:type"]) {
-			case "floating":
-				return addr
-			case "fixed":
-				if fixed == "" {
-					fixed = addr
+			if asString(m["OS-EXT-IPS:type"]) == "floating" {
+				if floating == "" {
+					floating = addr
 				}
-			default:
-				if fixed == "" {
-					fixed = addr
-				}
+			} else if fixed == "" {
+				fixed = addr
 			}
 		}
 	}
-	return fixed
+	return floating, fixed
 }
 
 // sshRun opens a one-shot SSH session to addr and runs cmd, returning combined

@@ -693,7 +693,11 @@ DefaultTolerationSeconds probe, so any later op that reverts them fails),
 `scheduler-scoring` (MostAllocated packs probe pods on one worker),
 `toggle-settings` (UI switches incl. the Cinder/OCCM in-use guards and
 StorageClass survival), `toggle-os-autoupgrade` (zincati follows the label on
-masters, stays off on workers, SSH). Every `upgrade` op also asserts
+masters, stays off on workers, SSH), `private-mode` (private_mode.go: cluster
+PATCH `/floating_ip_enabled` off and on; while off the runner reaches neither
+API nor nodes, so that half is judged from Nova and from a probe DaemonSet's
+logs read afterwards — every node's pods must have left under the router
+gateway address; in `multimaster` and `multinode`). Every `upgrade` op also asserts
 (`worker_image.go`) that each default worker's Nova server runs the target
 template's image (references resolved through Glance: a template may name its
 image by ID or by name); it skips when the deployed fork left the nodegroup
@@ -820,7 +824,11 @@ objects) → `ensureSettled`. Without the fast-timer patch a scale-down waits th
 `ensureSettled` → snapshot → trigger (retry on busy/transient) → `waitTransition`
 → `waitStatus(UPDATE_COMPLETE)` → `verifyBundle`. This fixes the chained-op race
 where `waitStatus` matched a *stale* `*_COMPLETE` and the next op hit a busy
-cluster (`400 "...status is UPDATE_IN_PROGRESS is not supported"`).
+cluster (`400 "...status is UPDATE_IN_PROGRESS is not supported"`). A 500
+`Timed out waiting for a reply` (a synchronous action — upgrade before fork
+commit a8d673c5 — outliving its RPC reply while the conductor still runs it) is
+not re-sent: the driver waits up to 4 min for `*_IN_PROGRESS` and takes it as
+accepted.
 `verifyBundle` = `smokeCore` + `verifyNodeCount` (k8s nodes == sum of nodegroup
 counts, control-plane == master ng) + `verifySAConsistency` (disruptive ops) +
 `verifyNodepoolSchedulable` (when a nodepool exists). Idempotency re-run stays

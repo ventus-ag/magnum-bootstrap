@@ -444,6 +444,9 @@ func (r *runner) execOp(ctx context.Context, o op) error {
 
 	case "toggle-os-autoupgrade":
 		return r.osAutoUpgradeCycle(ctx)
+
+	case "private-mode":
+		return r.privateModeCycle(ctx)
 	}
 	return fmt.Errorf("unhandled op %q", o.name)
 }
@@ -1035,6 +1038,39 @@ func (r *runner) waitTransition(ctx context.Context, before *clusters.Cluster) e
 	}
 }
 
+// rpcStartWindow bounds the wait for an action whose RPC reply timed out.
+const rpcStartWindow = 4 * time.Minute
+
+// rpcReplyTimedOut: Magnum's API gave up on the conductor's reply (500), which
+// says nothing about whether the conductor runs the action.
+func rpcReplyTimedOut(err error) bool {
+	return strings.Contains(err.Error(), "Timed out waiting for a reply")
+}
+
+// waitStarted waits for the cluster to show an op in progress; *_FAILED is an
+// error. Status alone: health polling also bumps updated_at.
+func (r *runner) waitStarted(ctx context.Context, window time.Duration) (bool, error) {
+	deadline := time.Now().Add(window)
+	for {
+		if c, err := r.getCluster(ctx); err == nil {
+			switch {
+			case strings.HasSuffix(c.Status, "_IN_PROGRESS"):
+				return true, nil
+			case strings.HasSuffix(c.Status, "_FAILED"):
+				return false, fmt.Errorf("cluster entered %s: %s", c.Status, c.StatusReason)
+			}
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(10 * time.Second):
+		}
+	}
+}
+
 // runMutation is the robust wrapper EVERY mutating op goes through:
 //
 //	ensureSettled → snapshot → trigger (retry on busy/transient) →
@@ -1071,6 +1107,19 @@ func (r *runner) runMutationNoBundle(ctx context.Context, name string, trigger f
 		}
 		if !retryableMutationErr(err) {
 			return fmt.Errorf("trigger: %w", err)
+		}
+		if rpcReplyTimedOut(err) {
+			// A synchronous action outlives its RPC reply and still runs:
+			// sent again it would be refused, or start a second op.
+			started, werr := r.waitStarted(ctx, rpcStartWindow)
+			if werr != nil {
+				return fmt.Errorf("trigger: %w", werr)
+			}
+			if started {
+				r.log("trigger attempt %d/%d got no reply in time, but the cluster took it", attempt, maxAttempts)
+				triggered = true
+				break
+			}
 		}
 		r.log("trigger attempt %d/%d not accepted (%v) — settling + retrying", attempt, maxAttempts, err)
 		if serr := r.ensureSettled(ctx); serr != nil {
