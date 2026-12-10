@@ -6,6 +6,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/ventus-ag/magnum-bootstrap/internal/config"
+	clustercilium "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cilium"
 	clusterhelm "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-helm"
 	"github.com/ventus-ag/magnum-bootstrap/internal/moduleapi"
 )
@@ -23,15 +24,22 @@ func (Module) PhaseID() string { return "cluster-flannel" }
 // removed, so cluster-cleanup-deprecated now depends on THIS module and runs
 // after it. Reversing the old edge is what closes the CNI-outage window where
 // the legacy CNI was deleted before its replacement existed.
-func (Module) Dependencies() []string { return []string{"cluster-rbac"} }
+//
+// Depends on cluster-cilium for its verdict: a cluster asked for Cilium that
+// cannot move yet keeps this release.
+func (Module) Dependencies() []string { return []string{"cluster-rbac", "cluster-cilium"} }
+
+func enabled(cfg config.Config) bool {
+	return cfg.Shared.NetworkDriver == "flannel" || clustercilium.FlannelStays(cfg)
+}
 
 func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
-	return clusterhelm.RunNoop(ctx, cfg, req, cfg.Shared.NetworkDriver == "flannel", "flannel", "kube-flannel")
+	return clusterhelm.RunNoop(ctx, cfg, req, enabled(cfg), "flannel", "kube-flannel")
 }
 
 func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatParamsComponent, opts ...pulumi.ResourceOption) (pulumi.Resource, error) {
 	cfg := heat.Cfg
-	if !cfg.IsFirstMaster() || cfg.Shared.NetworkDriver != "flannel" {
+	if !cfg.IsFirstMaster() || !enabled(cfg) {
 		return clusterhelm.RegisterSkipped(ctx, "magnum:cluster:Flannel", name, opts...)
 	}
 

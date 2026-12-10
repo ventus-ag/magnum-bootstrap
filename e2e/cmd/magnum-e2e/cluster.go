@@ -333,7 +333,14 @@ func (r *runner) execOp(ctx context.Context, o op) error {
 		if err != nil {
 			return err
 		}
-		return r.runMutation(ctx, "upgrade->"+target, true, func() error { return r.triggerUpgrade(ctx, target) })
+		previousImage, err := r.templateImage(ctx)
+		if err != nil {
+			return err
+		}
+		if err := r.runMutation(ctx, "upgrade->"+target, true, func() error { return r.triggerUpgrade(ctx, target) }); err != nil {
+			return err
+		}
+		return r.verifyWorkerImage(ctx, target, previousImage)
 
 	case "ca-rotate":
 		return r.runMutation(ctx, "ca-rotate", true, func() error { return r.triggerCARotate(ctx) })

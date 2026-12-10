@@ -173,7 +173,7 @@ internal/
   magnum/client.go          Keystone auth, Magnum CA fetch, parallel CSR signing
   module/
     module.go               Type alias for moduleapi.Module
-    registry.go             Module registry (32 modules)
+    registry.go             Module registry (35 modules)
     prereq-validation/      Input validation checks
     container-runtime/      Docker/containerd install, config, drift detection
     client-tools/           kubectl/kubelet binary download & install
@@ -203,6 +203,7 @@ internal/
     cluster-helm/           Shared Helm release helper for cluster addons
     cluster-rbac/           RBAC roles, admin SA, os-trustee Secret (K8s provider)
     cluster-flannel/        Flannel CNI via Helm
+    cluster-cilium/         Cilium CNI via Helm (NETWORK_DRIVER=cilium), flannel retirement
     cluster-coredns/        CoreDNS via Helm
     cluster-occm/           OpenStack Cloud Controller Manager via Helm
     cluster-cinder-csi/     Cinder CSI driver via Helm
@@ -250,7 +251,7 @@ All operations (create, upgrade, resize, ca-rotate, periodic) use the **same
 unified phase list** per role.  Each module internally decides whether to act
 based on current vs desired state.
 
-### Master (31 phases; also heat-container-agent after start-services, cluster-cleanup-deprecated after cluster-flannel)
+### Master (32 phases; also heat-container-agent after start-services, cluster-cilium before cluster-flannel, cluster-cleanup-deprecated after it)
 
 | # | Phase | Disruptive | Notes |
 |---|-------|------------|-------|
@@ -303,7 +304,7 @@ based on current vs desired state.
 | 13 | services | yes | |
 | 14 | start-services | yes | |
 | 15 | health | no | |
-| 16 | zincati | no | Fedora CoreOS OS auto-upgrade settings |
+| 16 | zincati | no | Always turns Zincati off: a worker's OS is its image |
 
 ## Key Design Decisions
 
@@ -507,6 +508,70 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
   trust the renewed cert (first-adopt replaces flannel and rolls coredns;
   a follow-up `ca-rotate` + `patchWorkloads` heals the rest canonically).
 
+### Network driver (flannel / Cilium)
+- `NETWORK_DRIVER=cilium` needs Kubernetes ≥ 1.30 (`prereq-validation`, masters
+  only: a nodepool may trail the control plane). Node setup equals flannel's
+  (`kubecommon.UsesFlannelCNISetup`); the whole switch is master-0's.
+- `cluster-cilium` Run() (`takeOver`): preflight (node kernels ≥ 5.10, chart
+  repo reachable, agent + operator image manifests served by the registry —
+  `probeImage`, anonymous token challenge followed, 401/403 left to the nodes)
+  → commitment file `config.AdoptedDriverFile` → marker ConfigMap
+  `magnum-cni-migration` (recreated, so its age dates the switch) → delete
+  the flannel DaemonSet. The Helm values keep the flannel address plan
+  (`ipam.mode=kubernetes`, VXLAN) and kube-proxy; a `retire-flannel` init
+  container deletes `cni0`/`flannel.1` per node (a leftover VXLAN device on
+  8472 blocks `cilium_vxlan`), only while `flannel.1` exists: `cni0` is also
+  the bridge CNI plugin's default name. A `flannel.1` it cannot delete fails
+  the init container. Hence the preflight refuses a flannel on another
+  backend than `vxlan`.
+- The image probe is led by the registry (token realm, redirects), so
+  `registryClient` refuses redirects off https and dials to loopback and
+  link-local addresses (metadata service), and uses no proxy: the dial guard
+  would see the proxy (the reconciler runs without proxy env anyway). The pod
+  sweep parses kubectl jsonpath rows: no free-text column, names matched
+  against `objectName`, `--` before the pod names.
+- A cluster the preflight finds unfit is **not** a failed phase (that would
+  fail every later master-0 run, upgrades included, with no way back in the
+  fork): Run() warns and the cluster keeps converging on flannel —
+  `cluster-flannel` depends on `cluster-cilium` and keeps its release while
+  `clustercilium.FlannelStays`; the legacy kube-system flannel cleanup runs
+  too. Every master-0 run retries.
+- **The verdict is on disk, not in memory**: `FlannelStays` = Cilium asked
+  for and `/var/lib/magnum/network-driver` absent; Cilium registers only once
+  it exists. A `--target` run skips `Run()` and Pulumi deletes a targeted
+  resource the program left out, so an in-memory verdict uninstalled the live
+  flannel (`TestTargetedRunRegistersTheNetworkTheClusterIsOn`). A dry run
+  cannot write the file: `previewCommits` stands in, set from the same
+  read-only checks, so `preview` plans what `up` does.
+- The commitment is written **before** flannel goes: a run that dies in
+  between resumes the switch whatever heat-params says by then (a
+  ResourceGroup rolling update replays a master's stored
+  `NETWORK_DRIVER=flannel` until its batch comes; `config.Load` reports
+  `cilium` once the file exists). After it no preflight runs again. Flannel
+  next to the Cilium DaemonSet on a master-0 without the file is a switch
+  another master-0 left half done and is finished unchecked.
+- The program builder calls `Register()` even after a failed `Run()`, so a
+  failed `takeOver` sets `flannelInTheWay`: this run does not install Cilium
+  next to a flannel nobody retired. The run fails, so nothing is pruned.
+- `cluster-cleanup-deprecated` finishes it while the marker exists: per node,
+  as its agent becomes ready, deletes controller-owned pods that hold a pod IP
+  and no CiliumEndpoint (bare pods: warning), then deletes through that agent
+  (`kubectl exec`, best effort) a `cni0` that came back: flannel's CNI conf
+  outlives `retire-flannel` until the agent replaces it, and a sandbox made
+  in between rebuilds the bridge. Each node is swept once per run; the marker
+  goes when every node was swept, and stays for a node that is down, a failed
+  check or a failed delete. The wait ends `ciliumRolloutTimeout` after the
+  later of the marker's and the Cilium DaemonSet's creation (no DaemonSet
+  yet: from now; a resumed switch installs Cilium long after its marker) and
+  with the run's context, so later runs do one pass. Zero ready agents at
+  that point is a **failed phase** (flannel is gone: no pod network), not a
+  warning.
+- `chartVersions` must never move Cilium more than one minor per Kubernetes
+  minor (upstream supports adjacent-minor upgrades only; the fork limits a
+  Cilium cluster to one Kubernetes minor per upgrade). Unit-tested.
+- e2e: FCoS-VM scenario `cilium` (run after `create`; on the ci.yaml `pinned`
+  leg, whose later scenarios then run on Cilium), knob `NETWORK_DRIVER`.
+
 ### Error Handling Philosophy
 - **Must succeed** (cert copy, config write, chmod): return error, halt phase
 - **Expected failure** (useradd existing user, etcd during quorum formation,
@@ -532,6 +597,12 @@ OS auto-upgrades (FCoS/zincati) are staggered by a SEPARATE mechanism — the
 `zincati` module derives a per-node reboot window from the node IP
 (`last_octet * 10 mod 360` minutes, `strategy = "periodic"`), spreading node
 reboots across a 6h range so masters never reboot together.
+
+`OS_AUTOUPGRADE_ENABLED` drives Zincati on **masters only**. Workers are
+immutable: the module always disables Zincati there, and their OS changes only
+when a cluster upgrade re-images them from the new template's image (fork:
+`upgrade_cluster` → `minion_image`). A self-upgrading worker would re-walk the
+whole FCoS update graph, rebooting undrained, each time the autoscaler adds one.
 
 ## E2E Test Runner
 
@@ -577,6 +648,7 @@ ssh ubuntu@185.226.43.12 '
 ```
 
 Key env knobs: `SCENARIOS` (`create ca-rotate upgrade`; also `periodic`,
+`cilium` [after `create`: flannel → Cilium switch, then zero-change re-run],
 `scale-masters` [needs MASTERS>=2], `component-args` [kubeapi_options +
 kube file + MostAllocated applied, missing-file guard refuses, cleared],
 `node-metadata` [needs WORKERS>=1 —
@@ -620,7 +692,14 @@ DefaultTolerationSeconds probe, so any later op that reverts them fails),
 `patch-node-count=N` (cluster node_count PATCH → parent-stack update),
 `scheduler-scoring` (MostAllocated packs probe pods on one worker),
 `toggle-settings` (UI switches incl. the Cinder/OCCM in-use guards and
-StorageClass survival), `toggle-os-autoupgrade` (zincati on every node, SSH).
+StorageClass survival), `toggle-os-autoupgrade` (zincati follows the label on
+masters, stays off on workers, SSH). Every `upgrade` op also asserts
+(`worker_image.go`) that each default worker's Nova server runs the target
+template's image (references resolved through Glance: a template may name its
+image by ID or by name); it skips when the deployed fork left the nodegroup
+`image_id` alone, or when no server could be checked (boot from volume),
+unless `REQUIRE_WORKER_REIMAGE=1` and the upgrade brought another template
+image.
 `resize-flavor` (resize_flavor.go, target from `RESIZE_FLAVOR`, e.g. VC-8)
 drives the fork's in-place Nova flavor resize — nodegroup PATCH `/flavor_id` →
 params-only Heat update → serial (batch-1) Nova resize of each member — first

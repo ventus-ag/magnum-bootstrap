@@ -159,3 +159,34 @@ CINDER_CSI_DEFAULT_STORAGE_CLASS="retain"
 		}
 	}
 }
+
+// Heat replays NETWORK_DRIVER=flannel to a master whose stored definition
+// predates the switch; the cluster must not swing back.
+func TestLoadKeepsACommittedClusterOnCilium(t *testing.T) {
+	dir := t.TempDir()
+	prev := AdoptedDriverFile
+	AdoptedDriverFile = dir + "/network-driver"
+	t.Cleanup(func() { AdoptedDriverFile = prev })
+
+	path := dir + "/heat-params"
+	if err := writeTestFile(path, "NODEGROUP_ROLE=master\nINSTANCE_NAME=c1-master-0\nNETWORK_DRIVER=flannel\n"); err != nil {
+		t.Fatal(err)
+	}
+	driver := func() string {
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Shared.NetworkDriver
+	}
+
+	if got := driver(); got != "flannel" {
+		t.Fatalf("NetworkDriver = %q on a flannel cluster", got)
+	}
+	if err := writeTestFile(AdoptedDriverFile, "cilium\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver(); got != "cilium" {
+		t.Errorf("NetworkDriver = %q after the cluster moved to Cilium", got)
+	}
+}

@@ -49,7 +49,7 @@ var opDescriptions = map[string]string{
 	"patch-node-count":      "cluster node_count PATCH (parent-stack update path)",
 	"scheduler-scoring":     "kube_scheduler_scoring_strategy=MostAllocated bin-packs pods",
 	"toggle-settings":       "UI settings switches on/off incl. Cinder/OCCM in-use guards",
-	"toggle-os-autoupgrade": "os_autoupgrade_enabled reaches every node (masters + workers)",
+	"toggle-os-autoupgrade": "os_autoupgrade_enabled drives zincati on masters, never on workers",
 }
 
 func opDescription(o op) string {

@@ -78,6 +78,10 @@ type config struct {
 	// resizeFlavor is the target flavor for the resize-flavor op (in-place
 	// Nova resize of the default worker + master nodegroups).
 	resizeFlavor string
+	// requireWorkerReimage fails an upgrade that brought another template
+	// image and left the workers on theirs; off for a cloud whose fork does
+	// not re-image on upgrade.
+	requireWorkerReimage bool
 
 	// Node SSH for on-host diagnostics (reconciler log, heat-container-agent +
 	// kubernetes service journals) when an op fails. sshKeyPath is required only
@@ -166,6 +170,7 @@ func loadConfig() config {
 	flag.StringVar(&c.nodepoolFlavor, "nodepool-flavor", envOr("NODEPOOL_FLAVOR", ""), "flavor for the extra nodepool (a different node size); empty = template default [NODEPOOL_FLAVOR]")
 	flag.StringVar(&c.nodepoolTemplate, "nodepool-template", envOr("NODEPOOL_TEMPLATE", ""), "cluster template (name or UUID) attached to the extra nodepool as a cluster_template_id label; same-OS, within ±1 minor of the cluster [NODEPOOL_TEMPLATE]")
 	flag.StringVar(&c.resizeFlavor, "resize-flavor", envOr("RESIZE_FLAVOR", ""), "target flavor for the resize-flavor op (in-place Nova resize of worker + master nodegroups, e.g. VC-8); required when the op chain contains resize-flavor [RESIZE_FLAVOR]")
+	flag.BoolVar(&c.requireWorkerReimage, "require-worker-reimage", envBool("REQUIRE_WORKER_REIMAGE"), "fail an upgrade to a template with another image that leaves the default workers on theirs; set once the cloud's fork re-images workers on upgrade [REQUIRE_WORKER_REIMAGE]")
 	flag.StringVar(&c.sshKeyPath, "ssh-key", envOr("SSH_PRIVATE_KEY", ""), "path to a private key for node-log SSH on failure; needed only with a named KEYPAIR (ephemeral keypair captures its own key) [SSH_PRIVATE_KEY]")
 	flag.StringVar(&c.sshUser, "ssh-user", envOr("SSH_USER", "core"), "SSH login user for node-log collection (Fedora CoreOS = core) [SSH_USER]")
 	flag.IntVar(&c.autoscaleMin, "autoscale-min", envIntOr("AUTOSCALE_MIN", 2), "cluster-autoscaler worker floor for the autoscale op (scale-down target). Defaults to autoscale-max-1 so scale-down is a SINGLE node removal (one Magnum resize): a multi-node scale-down issues back-to-back resizes, and the reconciler's autoscaler-Helm re-apply on each resize reverts the fast-timer patch mid-walk, so the 2nd resize preempts the 1st's still-in-flight Heat update (\"Stack UPDATE cancelled\" -> UPDATE_FAILED) [AUTOSCALE_MIN]")

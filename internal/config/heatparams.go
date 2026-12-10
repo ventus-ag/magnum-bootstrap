@@ -37,7 +37,7 @@ func Load(path string) (Config, error) {
 			KubeVersion:               raw["KUBE_VERSION"],
 			KubeAPIPort:               parseInt(raw["KUBE_API_PORT"]),
 			ClusterUUID:               raw["CLUSTER_UUID"],
-			NetworkDriver:             raw["NETWORK_DRIVER"],
+			NetworkDriver:             adoptedNetworkDriver(raw["NETWORK_DRIVER"]),
 			ContainerRuntime:          raw["CONTAINER_RUNTIME"],
 			SELinuxMode:               raw["SELINUX_MODE"],
 			ReconcilerVersion:         raw["RECONCILER_VERSION"],

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ventus-ag/magnum-bootstrap/internal/config"
 	"github.com/ventus-ag/magnum-bootstrap/internal/kubeletconfig"
+	clustercilium "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cilium"
 	"github.com/ventus-ag/magnum-bootstrap/internal/moduleapi"
 )
 
@@ -95,6 +96,18 @@ func (Module) Run(_ context.Context, cfg config.Config, _ moduleapi.Request) (mo
 		return moduleapi.Result{}, fmt.Errorf(
 			"container runtime \"docker\" is not supported for Kubernetes >= 1.24 " +
 				"(dockershim removed, cri-dockerd not provisioned); use \"containerd\"")
+	}
+
+	// Fail before anything touches the running CNI: no maintained Cilium
+	// supports an older Kubernetes, and the chart would be an untested pairing.
+	// Masters only: Cilium pairs with the API server, and a nodepool may
+	// trail the control plane by a minor.
+	if cfg.Role() == config.RoleMaster && cfg.Shared.NetworkDriver == config.CiliumDriver &&
+		!clustercilium.Supported(cfg.Shared.KubeTag) {
+		return moduleapi.Result{}, fmt.Errorf(
+			"network driver \"cilium\" needs Kubernetes >= 1.%d, this master runs %s; "+
+				"upgrade Kubernetes first or keep \"flannel\"",
+			clustercilium.MinKubeMinor, cfg.Shared.KubeTag)
 	}
 
 	outputs := map[string]string{

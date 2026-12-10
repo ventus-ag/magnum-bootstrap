@@ -8,6 +8,7 @@ import (
 	clienttools "github.com/ventus-ag/magnum-bootstrap/internal/module/client-tools"
 	clusterautohealer "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-auto-healer"
 	clusterautoscaler "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-autoscaler"
+	clustercilium "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cilium"
 	clustercindercsi "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cinder-csi"
 	clustercleanupdeprecated "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cleanup-deprecated"
 	clustercoredns "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-coredns"
@@ -66,6 +67,7 @@ func BuildRegistry(_ config.Config) map[string]Module {
 		"cluster-rbac":               clusterrbac.Module{},
 		"cluster-cleanup-deprecated": clustercleanupdeprecated.Module{},
 		"cluster-flannel":            clusterflannel.Module{},
+		"cluster-cilium":             clustercilium.Module{},
 		"cluster-coredns":            clustercoredns.Module{},
 		"cluster-occm":               clusteroccm.Module{},
 		"cluster-cinder-csi":         clustercindercsi.Module{},

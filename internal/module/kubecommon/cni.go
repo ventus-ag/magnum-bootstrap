@@ -7,6 +7,7 @@ import (
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
+	"github.com/ventus-ag/magnum-bootstrap/internal/config"
 	"github.com/ventus-ag/magnum-bootstrap/internal/host"
 	"github.com/ventus-ag/magnum-bootstrap/internal/hostresource"
 	"github.com/ventus-ag/magnum-bootstrap/provider/hostsdk"
@@ -44,6 +45,13 @@ func cniArtifacts(arch string) (url, tgz string) {
 		CNITag, arch, CNITag)
 	tgz = fmt.Sprintf("/srv/magnum/kubernetes/cni/cni-plugins-linux-%s-%s.tgz", arch, CNITag)
 	return url, tgz
+}
+
+// UsesFlannelCNISetup reports whether a network driver runs on the CNI
+// plugins and vxlan modules SetupFlannelCNI installs. Cilium shares them with
+// flannel, so switching between the two changes nothing on the node.
+func UsesFlannelCNISetup(networkDriver string) bool {
+	return networkDriver == "flannel" || networkDriver == config.CiliumDriver
 }
 
 // SetupFlannelCNI creates CNI directories, downloads and extracts CNI plugins,

@@ -197,6 +197,7 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 func monitoredAddonPhases() []string {
 	return []string{
 		"cluster-flannel",
+		"cluster-cilium",
 		"cluster-coredns",
 		"cluster-occm",
 		"cluster-cinder-csi",

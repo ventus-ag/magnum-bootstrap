@@ -413,30 +413,22 @@ func findEtcdVolumeDevice(cfg config.Config, executor *host.Executor) (string, e
 	if cfg.Master == nil || cfg.Master.EtcdVolume == "" {
 		return "", nil
 	}
-	prefix := cfg.Master.EtcdVolume
-	if len(prefix) > 20 {
-		prefix = prefix[:20]
-	}
-	devicePath := ""
+	volume := cfg.Master.EtcdVolume
 	for attempt := 0; attempt < 60; attempt++ {
 		_ = executor.Run("udevadm", "trigger")
 		entries, err := os.ReadDir("/dev/disk/by-id")
 		if err == nil {
 			for _, entry := range entries {
-				if strings.HasSuffix(entry.Name(), prefix) {
-					devicePath = "/dev/disk/by-id/" + entry.Name()
-					break
+				if kubecommon.IsVolumeDevice(entry.Name(), volume) {
+					return "/dev/disk/by-id/" + entry.Name(), nil
 				}
 			}
-		}
-		if devicePath != "" {
-			return devicePath, nil
 		}
 		if executor.Apply {
 			time.Sleep(500 * time.Millisecond)
 		}
 	}
-	return "", fmt.Errorf("etcd volume device with prefix %q never appeared in /dev/disk/by-id after 60 attempts", prefix)
+	return "", fmt.Errorf("etcd volume %s never appeared in /dev/disk/by-id after 60 attempts", volume)
 }
 
 func writeEtcdService(cfg config.Config, executor *host.Executor) ([]host.Change, error) {

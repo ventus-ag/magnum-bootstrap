@@ -37,15 +37,15 @@ func TestBuildMasterPlan(t *testing.T) {
 		t.Fatalf("Operation = %q, want create", p.Operation)
 	}
 	ids := p.PhaseIDs()
-	if len(ids) != 31 {
-		t.Errorf("master plan has %d phases, want 31: %v", len(ids), ids)
+	if len(ids) != 32 {
+		t.Errorf("master plan has %d phases, want 32: %v", len(ids), ids)
 	}
 	if ids[0] != "prereq-validation" {
 		t.Errorf("first master phase = %q, want prereq-validation", ids[0])
 	}
 	assertUniqueNonEmpty(t, ids)
 	// Cluster-addon phases must be present on master.
-	for _, want := range []string{"cluster-coredns", "cluster-flannel", "zincati"} {
+	for _, want := range []string{"cluster-coredns", "cluster-flannel", "cluster-cilium", "zincati"} {
 		if !p.has(want) {
 			t.Errorf("master plan missing phase %q", want)
 		}
