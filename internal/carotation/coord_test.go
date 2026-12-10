@@ -520,3 +520,42 @@ func TestHeartbeatIgnoresOtherRotation(t *testing.T) {
 		t.Fatal("Heartbeat did not record a time for the active rotation")
 	}
 }
+
+func TestReportStatusRetryingRidesOutAnAPIRestart(t *testing.T) {
+	defer func(p time.Duration) { reportPoll = p }(reportPoll)
+	reportPoll = time.Millisecond
+	c := fakeCoord(node("w0", ""))
+	failures := 3
+	c.clientset.(*fake.Clientset).PrependReactor("patch", "nodes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			if failures == 0 {
+				return false, nil, nil
+			}
+			failures--
+			return true, nil, fmt.Errorf("write tcp: use of closed network connection")
+		})
+	ctx, cancel := context.WithTimeout(context.Background(), barrierReserve+time.Minute)
+	defer cancel()
+	if err := c.ReportStatusRetrying(ctx, "w0", PhaseCutover, "r1"); err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	n, _ := c.clientset.CoreV1().Nodes().Get(ctx, "w0", metav1.GetOptions{})
+	if got := n.Annotations[NodeAnnotation]; got != "cutover@r1" {
+		t.Fatalf("annotation = %q", got)
+	}
+}
+
+func TestReportStatusRetryingStopsOnAMissingNode(t *testing.T) {
+	defer func(p time.Duration) { reportPoll = p }(reportPoll)
+	reportPoll = time.Millisecond
+	c := fakeCoord()
+	calls := 0
+	c.clientset.(*fake.Clientset).PrependReactor("patch", "nodes",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			calls++
+			return false, nil, nil
+		})
+	if err := c.ReportStatusRetrying(context.Background(), "gone", PhaseCutover, "r1"); err == nil || calls != 1 {
+		t.Fatalf("err = %v after %d call(s), want a not-found error after 1", err, calls)
+	}
+}
