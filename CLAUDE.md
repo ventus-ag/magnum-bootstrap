@@ -607,6 +607,13 @@ when a cluster upgrade re-images them from the new template's image (fork:
 `upgrade_cluster` → `minion_image`). A self-upgrading worker would re-walk the
 whole FCoS update graph, rebooting undrained, each time the autoscaler adds one.
 
+Zincati runs **between Heat runs only**: `run-periodic` starts it, every other
+run (Heat `run-once`, manual `up`) stops it. Inside its window it reboots the
+node within ~90 s of starting; a Heat run cut by that reboot never signals its
+SoftwareDeployment (the agent marks it deployed and never re-runs it), so the
+stack hangs until the deployment is settled by hand. Seen on test1 (central,
+2026-12-11): a healer-replaced master booted inside its window.
+
 ## E2E Test Runner
 
 The FCoS-VM e2e tier (`e2e/vm/`) runs on a **self-hosted GitHub Actions runner**.
