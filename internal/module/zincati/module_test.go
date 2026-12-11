@@ -32,6 +32,27 @@ func TestAutoUpgradeEnabledIsMasterOnly(t *testing.T) {
 	}
 }
 
+func TestZincatiRunsOnlyBetweenHeatRuns(t *testing.T) {
+	cases := []struct {
+		name                       string
+		enabled, periodic, changed bool
+		wantEnabled, wantActive    bool
+		wantRestart                bool
+	}{
+		{"heat run pauses it", true, false, true, true, false, false},
+		{"periodic run starts it", true, true, false, true, true, false},
+		{"periodic run applies a new config", true, true, true, true, true, true},
+		{"label off stops it", false, true, true, false, false, false},
+	}
+	for _, c := range cases {
+		spec := serviceSpec(c.enabled, c.periodic, c.changed)
+		if *spec.Enabled != c.wantEnabled || *spec.Active != c.wantActive || spec.Restart != c.wantRestart {
+			t.Errorf("%s: enabled=%v active=%v restart=%v, want %v %v %v", c.name,
+				*spec.Enabled, *spec.Active, spec.Restart, c.wantEnabled, c.wantActive, c.wantRestart)
+		}
+	}
+}
+
 func TestBuildConfigDisabledTurnsUpdatesOff(t *testing.T) {
 	if got := buildConfig(false, "10.0.0.7"); !strings.Contains(got, "enabled = false") {
 		t.Errorf("disabled config = %q, want updates off", got)

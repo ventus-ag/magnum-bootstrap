@@ -89,25 +89,25 @@ func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request)
 	}
 	changes = append(changes, configResult.Changes...)
 
-	serviceResource := hostresource.SystemdServiceSpec{Unit: serviceName, SkipIfMissing: true}
-	if enabled {
-		serviceResource.Enabled = hostresource.BoolPtr(true)
-		serviceResource.Restart = configResult.Changed
-		serviceResource.RestartReason = "zincati config changed"
-		serviceResource.RestartOnChange = true
-		serviceResource.RestartToken = hostresource.BytesSHA256([]byte(content))
-	} else {
-		serviceResource.Active = hostresource.BoolPtr(false)
-		serviceResource.Enabled = hostresource.BoolPtr(false)
-	}
-
-	serviceResult, err := serviceResource.Apply(executor)
+	serviceResult, err := serviceSpec(enabled, req.Periodic, configResult.Changed).Apply(executor)
 	if err != nil {
 		return moduleapi.Result{}, err
 	}
 	changes = append(changes, serviceResult.Changes...)
 
 	return moduleapi.Result{Changes: changes}, nil
+}
+
+func serviceSpec(enabled, periodic, configChanged bool) hostresource.SystemdServiceSpec {
+	running := enabled && periodic
+	return hostresource.SystemdServiceSpec{
+		Unit:          serviceName,
+		SkipIfMissing: true,
+		Enabled:       hostresource.BoolPtr(enabled),
+		Active:        hostresource.BoolPtr(running),
+		Restart:       running && configChanged,
+		RestartReason: "zincati config changed",
+	}
 }
 
 // nodeOffset returns a per-node offset in minutes derived from the node IP.
