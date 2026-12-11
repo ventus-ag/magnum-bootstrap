@@ -103,10 +103,11 @@ independent phases can overlap.
 prereq-validation → ca-rotation → container-runtime → client-tools →
 master-certificates → cert-api-manager → etcd → kube-os-config →
 admin-kubeconfig → stop-services → kube-master-config → storage → proxy-env →
-services → start-services → health → cluster-rbac → cluster-flannel →
-cluster-coredns → cluster-occm → cluster-cinder-csi → cluster-manila-csi →
-cluster-metrics-server → cluster-dashboard → cluster-auto-healer →
-cluster-autoscaler → cluster-gpu-operator → cluster-health → zincati
+services → start-services → health → cluster-rbac → cluster-cilium →
+cluster-flannel → cluster-coredns → cluster-occm → cluster-cinder-csi →
+cluster-manila-csi → cluster-metrics-server → cluster-dashboard →
+cluster-auto-healer → cluster-autoscaler → cluster-gpu-operator →
+cluster-health → zincati
 
 ### Worker Phases
 
@@ -231,6 +232,53 @@ timeout. The scheduler respects the limit the node plugin advertises in
   etcd volume); on charts < 2.33 master-0 restarts the stale node plugins on
   the reconcile after the secret carries it. This single value does not see
   per-node extras (GPU passthrough, extra NICs), which cost one slot each.
+
+## Network driver
+
+`NETWORK_DRIVER` selects the CNI master-0 installs: `flannel` (default) or
+`cilium` (Kubernetes ≥ 1.30; chart 1.18 for 1.30–1.31, 1.19 for 1.32–1.33,
+1.20 from 1.34). Node setup is the same for both: CNI plugins and kernel
+modules only. Cilium runs in VXLAN tunnel mode with `ipam.mode=kubernetes`, so
+it keeps the per-node pod ranges of the flannel address plan, and kube-proxy
+stays.
+
+Changing a flannel cluster to `cilium` is one disruptive reconcile of master-0:
+
+1. `cluster-cilium` checks that flannel runs its `vxlan` backend, that every
+   node runs Linux ≥ 5.10, that the chart repository answers and that the
+   registry serves the agent and operator images (asked over https and
+   directly, without a proxy; the probe follows no redirect off https and
+   dials no loopback or link-local address). A cluster that fails a check
+   stays on flannel untouched: the run
+   goes on, carries the reason as a warning (`reconciler-last-run.json`, the
+   log) and every later master-0 run, the nightly one included, tries again.
+   `preview` runs the same checks and plans what `up` would do.
+2. master-0 commits: it writes `/var/lib/magnum/network-driver`, records the
+   switch in the `magnum-cni-migration` ConfigMap, then deletes the flannel
+   DaemonSet. From the commitment on it ignores `NETWORK_DRIVER=flannel` (Heat
+   re-applies a master's older definition while it rolls the other masters)
+   and finishes the switch on its next run if this one dies. There is no way
+   back to flannel.
+3. The Cilium release is installed. An init container of each agent deletes
+   `cni0` and `flannel.1` on its node, which frees the VXLAN port. It acts
+   only while `flannel.1` is there, so a `cni0` bridge made later by another
+   CNI plugin is left alone. An agent does not start over a `flannel.1` that
+   could not be deleted.
+4. `cluster-cleanup-deprecated` restarts the pods flannel had wired, node by
+   node as each agent becomes ready, deletes through that agent a `cni0` a
+   pod started in between brought back, and removes the ConfigMap once every
+   node is done. It waits for the agents until 10 minutes after the switch,
+   or after the Cilium install when that came later; a later run sweeps what
+   is ready by then without waiting. A node that is down, or a
+   run that dies in between, leaves the ConfigMap: the next reconcile resumes
+   from it. If no agent at all is ready by then the cluster has no pod
+   network, and the run fails.
+
+Pods lose connectivity between steps 3 and 4. flannel's iptables chains stay
+until the node reboots; nothing references them. With `CONTAINER_INFRA_PREFIX`
+set the images are pulled as `<prefix>cilium`, `<prefix>operator-generic` and
+`<prefix>cilium-envoy` with the chart's tags; a mirror that lacks the first two
+refuses the switch in step 1.
 
 ## Runtime and GPU Operator updates
 

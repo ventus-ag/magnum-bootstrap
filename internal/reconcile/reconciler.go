@@ -770,6 +770,10 @@ func Destroy(ctx context.Context, cfg config.Config, runtimePaths paths.Paths, r
 	}, nil
 }
 
+// providerDownloadAttempts rides out a re-published release (~1 min of
+// backoff): the release job deletes each asset before uploading its successor.
+const providerDownloadAttempts = 12
+
 func ensureHostProviderPlugin(ctx context.Context, runtimePaths paths.Paths, logger *logging.Logger) (string, error) {
 	// Respect an explicit MAGNUM_USE_HOST_PROVIDER=false: release builds
 	// always carry a default provider URL, and without this gate every run
@@ -802,7 +806,7 @@ func ensureHostProviderPlugin(ctx context.Context, runtimePaths paths.Paths, log
 	}
 	pluginPath := filepath.Join(pluginDir, buildinfo.HostProviderAsset)
 	executor := host.NewExecutor(true, logger)
-	if _, err := executor.DownloadFileWithRetry(ctx, providerURL, pluginPath, 0o755, 3); err != nil {
+	if _, err := executor.DownloadFileWithRetry(ctx, providerURL, pluginPath, 0o755, providerDownloadAttempts); err != nil {
 		return "", fmt.Errorf("failed to download magnumhost provider: %w", err)
 	}
 	return pluginDir, nil

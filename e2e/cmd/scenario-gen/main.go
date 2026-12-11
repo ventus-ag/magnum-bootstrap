@@ -44,6 +44,7 @@ func main() {
 		schedOpts    = flag.String("kubescheduler-options", "", "master: KUBESCHEDULER_OPTIONS — extra kube-scheduler args")
 		schedScoring = flag.String("scheduler-scoring", "", "master: KUBE_SCHEDULER_SCORING_STRATEGY (LeastAllocated|MostAllocated)")
 		cinderSC     = flag.String("cinder-default-sc", "", "master: CINDER_CSI_DEFAULT_STORAGE_CLASS (auto|delete|retain|none)")
+		netDriver    = flag.String("network-driver", "", "NETWORK_DRIVER (flannel|cilium; default flannel)")
 		kubeTag      = flag.String("kube-tag", "v1.30.10", "Kubernetes version tag")
 		clusterUUID  = flag.String("cluster-uuid", "11111111-1111-1111-1111-111111111111", "Magnum cluster UUID")
 		authURL      = flag.String("auth-url", "http://127.0.0.1:9511/v3", "Keystone auth URL")
@@ -122,6 +123,7 @@ func main() {
 		KubeSchedulerScoringStrategy: *schedScoring,
 		KubeFiles:                    kubeFiles,
 		CinderCSIDefaultStorageClass: *cinderSC,
+		NetworkDriver:                *netDriver,
 		KubeTag:                      *kubeTag,
 		CARotationID:                 *caRotationID,
 		AuthURL:                      *authURL,

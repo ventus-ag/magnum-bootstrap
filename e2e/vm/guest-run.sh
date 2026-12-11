@@ -11,6 +11,8 @@
 #   assert-periodic-heal          inject drift, heal via run-periodic, assert zero-change steady state
 #   apply-expect-fail <heat-params> <name> <pattern>  reconcile must be refused with <pattern>
 #   assert-component-args set|clear  label-driven apiserver args, kube file, scheduler config
+#   assert-cilium                    cluster runs on Cilium, nothing of flannel left
+#   cni-migration-pending            exits 0 while the flannel -> Cilium pod sweep is unfinished
 #
 # Files expected under /opt/e2e (scp'd by the host harness):
 #   bootstrap      the freshly built reconciler binary under test
@@ -337,14 +339,50 @@ cmd_assert_ready() {
     # kube-flannel namespace. Match by pod name across all namespaces rather than
     # by a namespace/label that the charts do not set.
     cd="$(kc get pods -A --no-headers 2>/dev/null | grep -i coredns | grep -c Running || true)"
-    fl="$(kc get pods -A --no-headers 2>/dev/null | grep -i flannel | grep -c Running || true)"
+    fl="$(kc get pods -A --no-headers 2>/dev/null | grep -iE 'kube-flannel|cilium' | grep -c Running || true)"
     if [ "${cd:-0}" -ge 1 ] && [ "${fl:-0}" -ge 1 ]; then
-      log "core pods Running (coredns=$cd flannel=$fl)"; kc -n kube-system get pods --no-headers | tr -s ' '; return 0
+      log "core pods Running (coredns=$cd cni=$fl)"; kc -n kube-system get pods --no-headers | tr -s ' '; return 0
     fi
     sleep 5
   done
   err "core system pods did not reach Running"
   kc -n kube-system get pods -o wide >&2 || true
+  return 1
+}
+
+# cmd_assert_cilium — the cluster runs on Cilium and nothing of flannel is
+# left: agents ready on every node, flannel workload/devices/marker gone, every
+# pod-network pod managed by Cilium, CoreDNS serving again.
+cmd_assert_cilium() {
+  log "asserting the cluster runs on Cilium"
+  local want="" ready="" unmanaged="" dev
+  for _ in $(seq 1 "$(scaled 60)"); do
+    want="$(kc -n kube-system get ds cilium -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || true)"
+    ready="$(kc -n kube-system get ds cilium -o jsonpath='{.status.numberReady}' 2>/dev/null || true)"
+    [ "${want:-0}" -ge 1 ] && [ "$want" = "$ready" ] && break
+    sleep 5
+  done
+  [ "${want:-0}" -ge 1 ] && [ "$want" = "$ready" ] || { err "cilium agents not ready (${ready:-0}/${want:-0})"; kc -n kube-system get pods -o wide >&2 || true; return 1; }
+
+  if kc get ds -A --no-headers 2>/dev/null | grep -q kube-flannel-ds; then err "flannel DaemonSet still present"; return 1; fi
+  if kc -n kube-system get configmap magnum-cni-migration >/dev/null 2>&1; then err "CNI migration marker not cleared"; return 1; fi
+  for dev in flannel.1 cni0; do
+    if ip link show "$dev" >/dev/null 2>&1; then err "flannel device $dev still on the node"; return 1; fi
+  done
+
+  for _ in $(seq 1 "$(scaled 60)"); do
+    unmanaged="$(comm -23 \
+      <(kc get pods -A --field-selector=status.phase=Running \
+          -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\t"}{.spec.hostNetwork}{"\n"}{end}' \
+          | awk -F'\t' '$2 != "true" {print $1}' | sort) \
+      <(kc get ciliumendpoints -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | sort))"
+    if [ -z "$unmanaged" ] && kc -n kube-system get pods --no-headers 2>/dev/null | grep -i coredns | grep -q '1/1 *Running'; then
+      log "cluster runs on Cilium ($ready agent(s)), all pods managed, CoreDNS ready"; return 0
+    fi
+    sleep 5
+  done
+  err "Cilium cutover incomplete (unmanaged pods: ${unmanaged:-none}; see CoreDNS below)"
+  kc get pods -A -o wide >&2 || true
   return 1
 }
 
@@ -673,6 +711,8 @@ main() {
     assert-periodic-heal) cmd_assert_periodic_heal ;;
     apply-expect-fail) cmd_apply_expect_fail "$@" ;;
     assert-component-args) cmd_assert_component_args "$@" ;;
+    assert-cilium)    cmd_assert_cilium ;;
+    cni-migration-pending) kc -n kube-system get configmap magnum-cni-migration >/dev/null 2>&1 ;;
     cert-hashes)      cmd_cert_hashes ;;
     dump-state)       cmd_dump_state ;;
     kubelet-version)  cmd_kubelet_version "$@" ;;

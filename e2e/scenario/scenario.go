@@ -120,6 +120,7 @@ type Config struct {
 
 	// Optional overrides (sensible defaults applied when empty).
 	Arch               string // default amd64
+	NetworkDriver      string // default flannel
 	FlannelNetworkCIDR string // default 10.100.0.0/16
 	PodsNetworkCIDR    string // default 10.100.0.0/16
 	PortalNetworkCIDR  string // default 10.254.0.0/16
@@ -146,6 +147,9 @@ func (c Config) withDefaults() Config {
 	}
 	if d.ContainerRuntime == "" {
 		d.ContainerRuntime = "containerd"
+	}
+	if d.NetworkDriver == "" {
+		d.NetworkDriver = "flannel"
 	}
 	if d.FlannelNetworkCIDR == "" {
 		d.FlannelNetworkCIDR = "10.100.0.0/16"
@@ -248,7 +252,7 @@ func (c Config) pairs() []KV {
 	put("KUBE_SERVICE_ACCOUNT_KEY", c.SAKey)
 	put("KUBE_SERVICE_ACCOUNT_PRIVATE_KEY", c.SAPrivateKey)
 	put("CA_ROTATION_ID", caRotationID)
-	put("NETWORK_DRIVER", "flannel")
+	put("NETWORK_DRIVER", c.NetworkDriver)
 	put("FLANNEL_NETWORK_CIDR", c.FlannelNetworkCIDR)
 	put("FLANNEL_BACKEND", "vxlan")
 	put("PODS_NETWORK_CIDR", c.PodsNetworkCIDR)

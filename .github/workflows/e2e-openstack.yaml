@@ -218,6 +218,9 @@ jobs:
       # Target flavor for the resize-flavor op (in-place Nova resize of the
       # worker + master nodegroups). Repo var overrides the default.
       RESIZE_FLAVOR: ${{ vars.RESIZE_FLAVOR || 'VC-8' }}
+      # Set to 1 once the cloud's Magnum re-images workers on upgrade: an
+      # upgrade that then leaves them on the old template image fails.
+      REQUIRE_WORKER_REIMAGE: ${{ vars.REQUIRE_WORKER_REIMAGE || '' }}
       SKIP_POST_ROTATE: ${{ inputs.os_skip_post_rotate && '1' || '' }}
     steps:
       # ── Build path (standalone dispatch only). No upstream `build` job to reuse,

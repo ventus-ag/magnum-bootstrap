@@ -16,6 +16,7 @@ import (
 	"github.com/ventus-ag/magnum-bootstrap/internal/host"
 	"github.com/ventus-ag/magnum-bootstrap/internal/hostresource"
 	"github.com/ventus-ag/magnum-bootstrap/internal/logging"
+	"github.com/ventus-ag/magnum-bootstrap/internal/module/kubecommon"
 	"github.com/ventus-ag/magnum-bootstrap/internal/moduleapi"
 	"github.com/ventus-ag/magnum-bootstrap/provider/hostsdk"
 )
@@ -591,23 +592,14 @@ func findDevicePath(cfg config.Config, executor *host.Executor, logger *logging.
 		return "", nil
 	}
 
-	// Try matching with the first 20 chars (bash compat: grep ${VOL:0:20}$)
-	// and also with the full volume ID (newer libvirt uses full UUIDs).
-	shortID := volume
-	if len(shortID) > 20 {
-		shortID = shortID[:20]
-	}
-
 	// Wait up to 60 attempts (30 seconds) for the device to appear,
 	// matching bash behavior for Cinder volume attachment.
 	for attempt := 0; attempt < 60; attempt++ {
 		entries, err := os.ReadDir("/dev/disk/by-id")
 		if err == nil {
 			for _, entry := range entries {
-				name := entry.Name()
-				// Match either truncated suffix (bash compat) or full UUID substring.
-				if strings.HasSuffix(name, shortID) || strings.Contains(name, volume) {
-					return "/dev/disk/by-id/" + name, nil
+				if kubecommon.IsVolumeDevice(entry.Name(), volume) {
+					return "/dev/disk/by-id/" + entry.Name(), nil
 				}
 			}
 		}

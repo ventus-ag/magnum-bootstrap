@@ -623,8 +623,8 @@ func (r *runner) cloudProviderGuardCycle(ctx context.Context) error {
 
 const zincatiConfig = "/etc/zincati/config.d/90-magnum-updates.toml"
 
-// osAutoUpgradeCycle proves the OS auto-upgrade switch reaches EVERY node
-// (workers included — a label reconfigure used to re-fire masters only).
+// osAutoUpgradeCycle proves the OS auto-upgrade switch drives Zincati on the
+// masters and never on a worker (workers take their OS from the image).
 func (r *runner) osAutoUpgradeCycle(ctx context.Context) error {
 	if r.cfg.sshUser == "ubuntu" {
 		r.log("toggle-os-autoupgrade: SKIP on Ubuntu (zincati is Fedora CoreOS only)")
@@ -636,32 +636,30 @@ func (r *runner) osAutoUpgradeCycle(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		if err := r.assertZincatiEverywhere(ctx, on); err != nil {
+		if err := r.assertZincati(ctx, on); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *runner) assertZincatiEverywhere(ctx context.Context, enabled bool) error {
-	var nodes []nodeAddr
+func (r *runner) assertZincati(ctx context.Context, enabled bool) error {
 	for _, role := range []string{"master", "worker"} {
-		ns, err := r.nodesByRole(ctx, role)
+		nodes, err := r.nodesByRole(ctx, role)
 		if err != nil {
 			return err
 		}
-		nodes = append(nodes, ns...)
-	}
-	want := fmt.Sprintf("enabled = %v", enabled)
-	for _, n := range nodes {
-		out, err := r.nodeExec(ctx, n, "sudo cat "+zincatiConfig)
-		if err != nil {
-			return fmt.Errorf("os-autoupgrade: read %s on %s: %w", zincatiConfig, n.name, err)
+		want := fmt.Sprintf("enabled = %v", enabled && role == "master")
+		for _, n := range nodes {
+			out, err := r.nodeExec(ctx, n, "sudo cat "+zincatiConfig)
+			if err != nil {
+				return fmt.Errorf("os-autoupgrade: read %s on %s: %w", zincatiConfig, n.name, err)
+			}
+			if !strings.Contains(out, want) {
+				return fmt.Errorf("os-autoupgrade: %s on %s %s lacks %q:\n%s", zincatiConfig, role, n.name, want, out)
+			}
 		}
-		if !strings.Contains(out, want) {
-			return fmt.Errorf("os-autoupgrade: %s on %s lacks %q:\n%s", zincatiConfig, n.name, want, out)
-		}
+		r.log("os-autoupgrade: %q on all %d %s nodes", want, len(nodes), role)
 	}
-	r.log("os-autoupgrade: %q on all %d nodes", want, len(nodes))
 	return nil
 }

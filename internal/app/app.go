@@ -321,6 +321,25 @@ func newNode(stateFile, caCertPath string) bool {
 	return !exists(stateFile) && !exists(caCertPath)
 }
 
+// kubeletUnitPath is where both the bash-era scripts and the reconciler put
+// the kubelet unit; no provisioning step writes it before the first run.
+const kubeletUnitPath = "/etc/systemd/system/kubelet.service"
+
+// adoptedKubeTag is the previous version of a node adopted from the bash-era
+// scripts: unknown, and never a KUBE_TAG.
+const adoptedKubeTag = "bash-era"
+
+// previousKubeTag is the KUBE_TAG this node last converged to. A node the
+// reconciler never ran on whose kubelet is installed runs workloads: its
+// first run replaces the runtime and restarts every service, so it takes the
+// upgrade's cordon/drain cycle like any version change.
+func previousKubeTag(last, runStateFile, kubeletUnit string) string {
+	if last == "" && !exists(runStateFile) && exists(kubeletUnit) {
+		return adoptedKubeTag
+	}
+	return last
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return !errors.Is(err, os.ErrNotExist)
@@ -421,6 +440,12 @@ func run(ctx context.Context, mode string, f runFlags, stdout, stderr io.Writer)
 		cfg.Shared.InstanceName, cfg.Role(), cfg.Operation(), cfg.InputChecksum)
 	logger.Infof("built reconcile plan phases=%s", strings.Join(reconcilePlan.PhaseIDs(), ","))
 
+	// Before MarkRunning creates the run-state file it reads.
+	prevKubeTag := previousKubeTag(previousState.LastKubeTag, runtimePaths.RunStateFile, kubeletUnitPath)
+	if prevKubeTag == adoptedKubeTag {
+		logger.Infof("first reconcile of a node set up by the bash-era scripts: cordon/drain before the service cycle")
+	}
+
 	recoveredState, recovered, err := journal.RecoverInterrupted(runtimePaths.RunStateFile)
 	if err != nil {
 		writeFailure(runtimePaths.ResultFile, "journal", fmt.Sprintf("failed to recover interrupted run state: %v", err))
@@ -468,7 +493,7 @@ func run(ctx context.Context, mode string, f runFlags, stdout, stderr io.Writer)
 		Logger:                       logger,
 		Paths:                        runtimePaths,
 		PreviousSuccessfulGeneration: previousState.LastSuccessfulGeneration,
-		PreviousKubeTag:              previousState.LastKubeTag,
+		PreviousKubeTag:              prevKubeTag,
 		PreviousCARotationID:         previousState.LastCARotationID,
 		Periodic:                     f.periodic,
 	}, eventCh)

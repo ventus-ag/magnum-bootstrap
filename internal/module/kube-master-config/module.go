@@ -110,7 +110,7 @@ func setupNetwork(cfg config.Config, executor *host.Executor) ([]host.Change, er
 	var changes []host.Change
 
 	switch cfg.Shared.NetworkDriver {
-	case "flannel":
+	case "flannel", config.CiliumDriver:
 		cs, err := kubecommon.SetupFlannelCNI(executor, cfg.Shared.Arch)
 		if err != nil {
 			return nil, err
@@ -308,7 +308,7 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 	if err := kubecommon.RegisterKubernetesSysctl(ctx, name+"-k8s-sysctl", childOpts...); err != nil {
 		return nil, err
 	}
-	if cfg.Shared.NetworkDriver == "flannel" {
+	if kubecommon.UsesFlannelCNISetup(cfg.Shared.NetworkDriver) {
 		if err := kubecommon.RegisterFlannelCNI(ctx, name+"-flannel-cni", cfg.Shared.Arch, childOpts...); err != nil {
 			return nil, err
 		}

@@ -54,6 +54,25 @@ type Config struct {
 	Distro string `json:"distro,omitempty"`
 }
 
+const CiliumDriver = "cilium"
+
+// AdoptedDriverFile exists on a master-0 that committed the cluster to
+// Cilium: from then on Load reports cilium whatever heat-params says.
+var AdoptedDriverFile = "/var/lib/magnum/network-driver"
+
+// CiliumAdopted reports whether this node committed the cluster to Cilium.
+func CiliumAdopted() bool {
+	data, err := os.ReadFile(AdoptedDriverFile)
+	return err == nil && strings.TrimSpace(string(data)) == CiliumDriver
+}
+
+func adoptedNetworkDriver(requested string) string {
+	if CiliumAdopted() {
+		return CiliumDriver
+	}
+	return requested
+}
+
 // IsUbuntu reports whether the node runs Ubuntu (or a Debian derivative).
 func (c Config) IsUbuntu() bool {
 	d := strings.ToLower(c.Distro)

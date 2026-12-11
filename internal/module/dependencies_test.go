@@ -70,6 +70,12 @@ func TestMasterDependencyContracts(t *testing.T) {
 	// not the reverse). This is what prevents the CNI-outage window.
 	assertDependsOn(t, reconcilePlan, registry, "cluster-flannel", "cluster-rbac")
 	assertDependsOn(t, reconcilePlan, registry, "cluster-cleanup-deprecated", "cluster-flannel", "cluster-rbac")
+	// The pods a switch to Cilium leaves on flannel are restarted only after
+	// its release is registered, and before any addon converges.
+	assertDependsOn(t, reconcilePlan, registry, "cluster-cilium", "cluster-rbac")
+	assertDependsOn(t, reconcilePlan, registry, "cluster-cleanup-deprecated", "cluster-cilium")
+	// flannel keeps or drops its release on what cluster-cilium decided.
+	assertDependsOn(t, reconcilePlan, registry, "cluster-flannel", "cluster-cilium")
 
 	// cluster-flannel is intentionally NOT in this list: it is UPSTREAM of the
 	// cleanup phase, not downstream of it.
@@ -90,6 +96,7 @@ func TestMasterDependencyContracts(t *testing.T) {
 
 	for _, monitoredAddon := range []string{
 		"cluster-flannel",
+		"cluster-cilium",
 		"cluster-coredns",
 		"cluster-occm",
 		"cluster-cinder-csi",

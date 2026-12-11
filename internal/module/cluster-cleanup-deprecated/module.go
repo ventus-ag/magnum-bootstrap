@@ -7,6 +7,7 @@ import (
 
 	"github.com/ventus-ag/magnum-bootstrap/internal/config"
 	"github.com/ventus-ag/magnum-bootstrap/internal/host"
+	clustercilium "github.com/ventus-ag/magnum-bootstrap/internal/module/cluster-cilium"
 	"github.com/ventus-ag/magnum-bootstrap/internal/moduleapi"
 )
 
@@ -23,19 +24,30 @@ func (Module) PhaseID() string { return "cluster-cleanup-deprecated" }
 // the replacement is registered. The old edge (cluster-flannel depending on
 // this module) deleted the live CNI before its replacement existed, a
 // cluster-wide network outage on the first reconcile of any pre-Helm cluster.
-func (Module) Dependencies() []string { return []string{"cluster-flannel"} }
+//
+// cluster-cilium is the other CNI: the pods a switch to it leaves on flannel
+// are restarted here, once its release is registered. Every addon depends on
+// this phase, so they all converge on a settled pod network.
+func (Module) Dependencies() []string { return []string{"cluster-flannel", "cluster-cilium"} }
 
-func (Module) Run(_ context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
+func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
 	if !cfg.IsFirstMaster() {
 		return moduleapi.Result{}, nil
 	}
-	if req.Apply {
-		executor := host.NewExecutor(req.Apply, req.Logger)
-		cleanupDeprecatedFlannel(executor, cfg)
+	res := moduleapi.Result{Outputs: map[string]string{"firstMaster": "true"}}
+	if !req.Apply {
+		return res, nil
 	}
-	return moduleapi.Result{
-		Outputs: map[string]string{"firstMaster": "true"},
-	}, nil
+	executor := host.NewExecutor(req.Apply, req.Logger)
+	cleanupDeprecatedFlannel(executor, cfg)
+	if cfg.Shared.NetworkDriver == config.CiliumDriver && !clustercilium.FlannelStays(cfg) {
+		changes, warnings, err := finishCiliumMigration(ctx, executor)
+		res.Changes, res.Warnings = changes, warnings
+		if err != nil {
+			return res, err
+		}
+	}
+	return res, nil
 }
 
 // cleanupDeprecatedFlannel removes the legacy pre-Helm flannel (a manifest
@@ -60,12 +72,11 @@ func cleanupDeprecatedFlannel(executor *host.Executor, cfg config.Config) {
 
 	// Only flannel clusters have a legacy flannel to migrate. For any other CNI
 	// (e.g. calico) there is nothing to delete and no replacement to wait for —
-	// and we must never touch kube-system here.
-	if cfg.Shared.NetworkDriver != "flannel" {
+	// and we must never touch kube-system here. A cluster Cilium has not
+	// taken over yet is still a flannel cluster.
+	if cfg.Shared.NetworkDriver != "flannel" && !clustercilium.FlannelStays(cfg) {
 		return
 	}
-
-	const kubeconfig = "--kubeconfig=/etc/kubernetes/admin.conf"
 
 	// Wait for the replacement Helm flannel to be serving before removing the
 	// legacy one. rollout status polls live cluster state, so it observes the

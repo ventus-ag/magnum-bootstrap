@@ -34,6 +34,14 @@ type Resource struct {
 func (Module) PhaseID() string        { return "zincati" }
 func (Module) Dependencies() []string { return []string{"prereq-validation"} }
 
+// autoUpgradeEnabled gates Zincati to masters. Workers are immutable: their OS
+// is the image they booted from, replaced on a cluster upgrade. A worker that
+// self-upgrades instead re-walks the whole FCoS update graph (and reboots
+// undrained) every time the autoscaler adds one.
+func autoUpgradeEnabled(cfg config.Config) bool {
+	return cfg.Shared.OSAutoUpgradeEnabled && cfg.Role() == config.RoleMaster
+}
+
 func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
 	executor := host.NewExecutor(req.Apply, req.Logger)
 
@@ -53,7 +61,7 @@ func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request)
 	}
 	changes = append(changes, legacyResult.Changes...)
 
-	enabled := cfg.Shared.OSAutoUpgradeEnabled
+	enabled := autoUpgradeEnabled(cfg)
 
 	// When auto-upgrade is on, make sure the node can verify current FCoS stable
 	// commit signatures. Old nodes (e.g. FCoS 34) lack the newer Fedora signing
@@ -149,7 +157,7 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 	}
 	childOpts := hostresource.ChildResourceOptions(res, opts...)
 
-	enabled := heat.Cfg.Shared.OSAutoUpgradeEnabled
+	enabled := autoUpgradeEnabled(heat.Cfg)
 	content := []byte(buildConfig(enabled, heat.Cfg.ResolveNodeIP()))
 	legacyConfig := hostresource.FileSpec{Path: "/etc/zincati/config.d/90-disable-auto-updates.toml", Absent: true}
 	legacyRes, err := hostsdk.RegisterFileSpec(ctx, name+"-legacy-config", legacyConfig, childOpts...)
@@ -177,7 +185,7 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 	}
 
 	if err := ctx.RegisterResourceOutputs(res, pulumi.Map{
-		"osAutoUpgradeEnabled": pulumi.Bool(heat.Cfg.Shared.OSAutoUpgradeEnabled),
+		"osAutoUpgradeEnabled": pulumi.Bool(enabled),
 	}); err != nil {
 		return nil, err
 	}

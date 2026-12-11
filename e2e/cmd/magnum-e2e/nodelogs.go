@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/servers"
+	"github.com/gophercloud/gophercloud/v2/openstack/containerinfra/v1/nodegroups"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -106,28 +107,35 @@ type nodeAddr struct {
 // so a node that exists but is not yet registered (e.g. a failed config deploy)
 // is still captured.
 func (r *runner) clusterNodeIPs(ctx context.Context) ([]nodeAddr, error) {
+	srvs, err := r.clusterServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []nodeAddr
+	for _, s := range srvs {
+		if ip := pickServerIP(s.Addresses); ip != "" {
+			out = append(out, nodeAddr{name: s.Name, ip: ip})
+		}
+	}
+	return out, nil
+}
+
+func (r *runner) clusterServers(ctx context.Context) ([]servers.Server, error) {
 	nova, err := r.computeClient()
 	if err != nil {
 		return nil, err
 	}
-	// Nova server names are "<stackname>-master-N" / "<stackname>-node-N", and the
-	// stack name is the truncated cluster name + a stack short-id — NOT the cluster
-	// name — so filter by the resolved stack name. Fall back to the cluster name.
-	// Extra NODEPOOL stacks truncate the cluster name even harder
-	// ("<cluster[:20]>-<npname[:9]>-<shortid>"), so a second query with the
-	// 20-char cluster prefix catches nodepool servers the main-stack filter
-	// misses (this blind spot hid the nodepool node from a diagnostics bundle).
-	nameFilter := r.cfg.clusterName
-	if c, cerr := r.getCluster(ctx); cerr == nil && c.StackID != "" {
-		if sn, serr := r.resolveStackName(ctx, c.StackID); serr == nil {
-			nameFilter = sn
-		}
+	// Nova server names are "<stackname>-master-N" / "<stackname>-node-N", and a
+	// stack name truncates the cluster name ("<cluster[:20]>-<npname[:9]>-<id>"
+	// for a nodepool): a cluster-name prefix also matches another cluster whose
+	// name shares it (multimaster vs multimaster-scale). So match each of the
+	// cluster's stack names, anchored; the cluster name only when none resolves.
+	var filters []string
+	for _, name := range r.clusterStackNames(ctx) {
+		filters = append(filters, "^"+name+"-")
 	}
-	filters := []string{nameFilter}
-	if prefix := r.cfg.clusterName; len(prefix) > 20 {
-		filters = append(filters, prefix[:20])
-	} else if prefix != nameFilter {
-		filters = append(filters, prefix)
+	if len(filters) == 0 {
+		filters = []string{r.cfg.clusterName}
 	}
 	seen := map[string]bool{}
 	var srvs []servers.Server
@@ -147,19 +155,44 @@ func (r *runner) clusterNodeIPs(ctx context.Context) ([]nodeAddr, error) {
 			}
 		}
 	}
-	var out []nodeAddr
-	for _, s := range srvs {
-		if ip := pickServerIP(s.Addresses); ip != "" {
-			out = append(out, nodeAddr{name: s.Name, ip: ip})
+	return srvs, nil
+}
+
+// clusterStackNames resolves the stack of the cluster and of every nodegroup
+// (nodepools have their own); best effort.
+func (r *runner) clusterStackNames(ctx context.Context) []string {
+	ids := map[string]bool{}
+	if c, err := r.getCluster(ctx); err == nil && c.StackID != "" {
+		ids[c.StackID] = true
+	}
+	if pages, err := nodegroups.List(r.magnum, r.cfg.clusterName, nil).AllPages(ctx); err == nil {
+		ngs, _ := nodegroups.ExtractNodeGroups(pages)
+		for _, ng := range ngs {
+			if full, err := nodegroups.Get(ctx, r.magnum, r.cfg.clusterName, ng.UUID).Extract(); err == nil && full.StackID != "" {
+				ids[full.StackID] = true
+			}
 		}
 	}
-	return out, nil
+	var names []string
+	for id := range ids {
+		if name, err := r.stackName(ctx, id); err == nil {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // pickServerIP extracts a reachable IP from a Nova server's Addresses map,
 // preferring a floating address and falling back to the first fixed one.
 func pickServerIP(addresses map[string]any) string {
-	var fixed string
+	floating, fixed := serverAddrs(addresses)
+	if floating != "" {
+		return floating
+	}
+	return fixed
+}
+
+func serverAddrs(addresses map[string]any) (floating, fixed string) {
 	for _, v := range addresses {
 		list, ok := v.([]any)
 		if !ok {
@@ -174,21 +207,16 @@ func pickServerIP(addresses map[string]any) string {
 			if addr == "" {
 				continue
 			}
-			switch asString(m["OS-EXT-IPS:type"]) {
-			case "floating":
-				return addr
-			case "fixed":
-				if fixed == "" {
-					fixed = addr
+			if asString(m["OS-EXT-IPS:type"]) == "floating" {
+				if floating == "" {
+					floating = addr
 				}
-			default:
-				if fixed == "" {
-					fixed = addr
-				}
+			} else if fixed == "" {
+				fixed = addr
 			}
 		}
 	}
-	return fixed
+	return floating, fixed
 }
 
 // sshRun opens a one-shot SSH session to addr and runs cmd, returning combined

@@ -3,6 +3,7 @@ package carotation
 import (
 	"context"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -105,6 +106,10 @@ func (c *Coordinator) Reload() error {
 		cfg.TLSClientConfig.CAFile = c.caFile
 	}
 	cfg.Timeout = 20 * time.Second
+	// A dialer of its own gives this client its own transport: client-go shares
+	// one per TLS config, and a connection an apiserver restart killed stays in
+	// it until the HTTP/2 health check notices (~45 s).
+	cfg.Dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("ca-rotation: build kube client: %w", err)
@@ -123,6 +128,31 @@ func (c *Coordinator) ReportStatus(ctx context.Context, nodeName string, phase P
 		return fmt.Errorf("ca-rotation: report status for node %s: %w", nodeName, err)
 	}
 	return nil
+}
+
+var reportPoll = 5 * time.Second
+
+// ReportStatusRetrying reports like ReportStatus until the run deadline: a
+// report right after a phase meets apiservers that restart for the same phase.
+// Every retry rebuilds the client; a failed rebuild keeps the previous one.
+func (c *Coordinator) ReportStatusRetrying(ctx context.Context, nodeName string, phase Phase, rotationID string) error {
+	deadline := runDeadline(ctx, 10*time.Minute)
+	for {
+		err := c.ReportStatus(ctx, nodeName, phase, rotationID)
+		if err == nil || !reportRetryable(err) || time.Now().Add(reportPoll).After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(reportPoll):
+		}
+		_ = c.Reload()
+	}
+}
+
+func reportRetryable(err error) bool {
+	return !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err)
 }
 
 // EnsureRotation makes sure the desired-phase ConfigMap exists and is scoped to

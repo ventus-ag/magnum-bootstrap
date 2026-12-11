@@ -716,30 +716,12 @@ func (r *runner) runPhase(ctx context.Context, phase coord.Phase, c *coord.Coord
 		if err := c.Reload(); err != nil {
 			return err
 		}
-		if err := r.reportWithRetry(ctx, c, phase); err != nil {
-			return err
+		if err := c.ReportStatusRetrying(ctx, r.nodeName, phase, r.rotationID); err != nil {
+			return fmt.Errorf("ca-rotation: report %s status: %w", phase, err)
 		}
 	}
 
 	return coord.SaveState(r.stateFor(phase))
-}
-
-// reportWithRetry reports phase status, tolerating transient API errors so a
-// momentary blip after a successful restart does not fail (and re-run) the
-// whole phase.
-func (r *runner) reportWithRetry(ctx context.Context, c *coord.Coordinator, phase coord.Phase) error {
-	var err error
-	for attempt := 0; attempt < 6; attempt++ {
-		if err = c.ReportStatus(ctx, r.nodeName, phase, r.rotationID); err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
-		}
-	}
-	return fmt.Errorf("ca-rotation: report %s status: %w", phase, err)
 }
 
 func (r *runner) stateFor(phase coord.Phase) coord.State {

@@ -22,6 +22,15 @@ func (r *runner) resolveStackName(ctx context.Context, stackID string) (string, 
 	if r.stackNameCache != "" {
 		return r.stackNameCache, nil
 	}
+	name, err := r.stackName(ctx, stackID)
+	if err == nil {
+		r.stackNameCache = name
+	}
+	return name, err
+}
+
+// stackName reads a stack's name (uncached: nodepool stacks too).
+func (r *runner) stackName(ctx context.Context, stackID string) (string, error) {
 	orch, err := r.orchClient()
 	if err != nil {
 		return "", err
@@ -37,7 +46,6 @@ func (r *runner) resolveStackName(ctx context.Context, stackID string) (string, 
 	if resp.Stack.Name == "" {
 		return "", fmt.Errorf("stack %s has no stack_name", stackID)
 	}
-	r.stackNameCache = resp.Stack.Name
 	return resp.Stack.Name, nil
 }
 

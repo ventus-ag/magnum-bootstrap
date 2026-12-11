@@ -462,6 +462,19 @@ func TestRetryableMutationErr(t *testing.T) {
 	}
 }
 
+func TestRPCReplyTimedOut(t *testing.T) {
+	// Magnum's answer when the conductor outlived rpc_response_timeout.
+	noReply := gophercloud.ErrUnexpectedResponseCode{Actual: 500, Expected: []int{202}, Method: "POST",
+		URL:  "https://example:9511/clusters/c/actions/upgrade",
+		Body: []byte(`{"errors": [{"code": "server", "status": 500, "title": "Timed out waiting for a reply to message ID 7e79b431c7fd49d3b51dd96479899ce1"}]}`)}
+	if !rpcReplyTimedOut(fmt.Errorf("upgrade -> v1.31.6: %w", noReply)) {
+		t.Error("a 500 without the conductor's reply was not recognised")
+	}
+	if rpcReplyTimedOut(gophercloud.ErrUnexpectedResponseCode{Actual: 500, Body: []byte("boom")}) {
+		t.Error("a plain 500 was taken for a missing reply")
+	}
+}
+
 func TestParseDfTotalBytes(t *testing.T) {
 	// busybox `df -Pk /data` on a ~2Gi ext4 volume (header + one data line; -P
 	// guarantees the fs is on a single line).

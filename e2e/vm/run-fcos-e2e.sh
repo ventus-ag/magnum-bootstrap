@@ -44,7 +44,9 @@
 #   VICTORIA_DIR (required)   SCENARIOS (default: create ca-rotate upgrade;
 #                             also: scale-masters [1->MASTERS, needs MASTERS>=2],
 #                             node-metadata [worker label/taint lifecycle, needs WORKERS>=1],
-#                             component-args [label-driven apiserver/scheduler config + kube files])
+#                             component-args [label-driven apiserver/scheduler config + kube files],
+#                             cilium [flannel -> cilium switch of the running cluster])
+#   NETWORK_DRIVER (unset = flannel; cilium creates the cluster on Cilium)
 #   WORKERS 0          MASTERS 1            MASTER_LB_ENABLED true
 #   MASTER_MEM_MB 2048 MASTER_CPUS 1        WORKER_MEM_MB 2048   WORKER_CPUS 1
 #   LB_MEM_MB 768      LB_CPUS 1
@@ -729,6 +731,7 @@ scenario_extra_flags() {
     [ -n "${WORKER_NODE_LABELS:-}" ] && _out+=(-node-labels "$WORKER_NODE_LABELS")
     [ -n "${WORKER_NODE_TAINTS:-}" ] && _out+=(-node-taints "$WORKER_NODE_TAINTS")
   fi
+  [ -n "${NETWORK_DRIVER:-}" ] && _out+=(-network-driver "$NETWORK_DRIVER")
   return 0
 }
 
@@ -942,6 +945,29 @@ scenario_component_args() {
   unset MASTER_KUBEAPI_OPTIONS MASTER_KUBE_FILES MASTER_SCHEDULER_SCORING
   apply_master create "$KUBE_TAG"
   gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-component-args clear"
+}
+
+# scenario_cilium — switch the running cluster from flannel to Cilium the way a
+# network_driver label change does: every node gets NETWORK_DRIVER=cilium,
+# master-0 swaps the CNI and restarts the pods flannel wired. A second apply
+# must change nothing. NETWORK_DRIVER stays set, so later scenarios (upgrade,
+# ca-rotate) run on the Cilium cluster.
+scenario_cilium() {
+  log "=== SCENARIO: cilium (flannel -> cilium switch) ==="
+  local mp i; mp="$(ssh_port master)"
+  NETWORK_DRIVER=cilium
+  apply_master create "$KUBE_TAG"
+  i=1; while [ "$i" -lt "${MASTERS:-1}" ]; do apply_master_idx "$i" create "$KUBE_TAG"; i=$((i + 1)); done
+  i=0; while [ "$i" -lt "${WORKERS:-0}" ]; do apply_worker "$i" create "$KUBE_TAG"; i=$((i + 1)); done
+  # A rollout slower than the reconcile's wait leaves the pod sweep to the
+  # next run; that run is part of the switch.
+  if gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh cni-migration-pending"; then
+    apply_master create "$KUBE_TAG"
+  fi
+  gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-cilium"
+  if [ "$TRIGGER" != agent ]; then  # see scenario_create
+    gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-noop $GUEST_E2E_DIR/heat-params.create cilium"
+  fi
 }
 
 # scenario_ca_rotate — drive one CA rotation and assert it did real work, not
@@ -1181,6 +1207,7 @@ main() {
       periodic)      scenario_periodic;       record_scenario "$s" PASS "drift healed by run-periodic, steady state zero-change" ;;
       node-metadata) scenario_node_metadata;  record_scenario "$s" PASS "worker0 labels/taints add+delete (single+multiple) converged" ;;
       component-args) scenario_component_args; record_scenario "$s" PASS "kubeapi_options + kube_file + MostAllocated applied, missing-file guarded, cleared" ;;
+      cilium)        scenario_cilium;         record_scenario "$s" PASS "flannel -> cilium, flannel pods restarted, steady state zero-change" ;;
       *) die "unknown scenario: $s" ;;
     esac
   done
