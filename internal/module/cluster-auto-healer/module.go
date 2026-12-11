@@ -2,6 +2,8 @@ package clusterautohealer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -246,49 +248,7 @@ func registerAutoHealer(ctx *pulumi.Context, name string, cfg config.Config, opt
 		return err
 	}
 
-	// Auto-healer config carries the trustee PASSWORD — it belongs in a
-	// Secret, not a ConfigMap readable by anything with configmap read
-	// access. Values are %q-quoted so a password containing quotes/newlines
-	// cannot break out of (or inject into) the YAML document.
-	configYAML := fmt.Sprintf(`cluster-name: %q
-dry-run: false
-monitor-interval: 15s
-check-delay-after-add: 20m
-leader-elect: true
-healthcheck:
-  master:
-    - type: Endpoint
-      params:
-        unhealthy-duration: 30s
-        protocol: HTTPS
-        port: 6443
-        endpoints: ["/healthz"]
-        ok-codes: [200]
-    - type: NodeCondition
-      params:
-        unhealthy-duration: 1m
-        types: ["Ready"]
-        ok-values: ["True"]
-  worker:
-    - type: NodeCondition
-      params:
-        unhealthy-duration: 1m
-        types: ["Ready"]
-        ok-values: ["True"]
-openstack:
-  auth-url: %q
-  user-id: %q
-  password: %q
-  trust-id: %q
-  region: %q
-  ca-file: /etc/kubernetes/ca-bundle.crt`,
-		cfg.Shared.ClusterUUID,
-		cfg.Shared.AuthURL,
-		cfg.Shared.TrusteeUserID,
-		cfg.Shared.TrusteePassword,
-		cfg.Shared.TrustID,
-		cfg.Shared.RegionName,
-	)
+	configYAML := healerConfig(cfg)
 
 	configSecret, err := corev1.NewSecret(ctx, name+"-autohealer-config", &corev1.SecretArgs{
 		Metadata: patchMeta("magnum-auto-healer-config", "kube-system"),
@@ -326,6 +286,10 @@ openstack:
 				Metadata: &metav1.ObjectMetaArgs{
 					Labels: pulumi.StringMap{
 						"k8s-app": pulumi.String("magnum-auto-healer"),
+					},
+					// The healer reads its config once, at start.
+					Annotations: pulumi.StringMap{
+						configHashAnnotation: pulumi.String(configHash(configYAML)),
 					},
 				},
 				Spec: &corev1.PodSpecArgs{
@@ -391,4 +355,59 @@ openstack:
 		},
 	}, dsOpts...)
 	return err
+}
+
+const configHashAnnotation = "magnum.openstack.org/config-sha256"
+
+func configHash(configYAML string) string {
+	sum := sha256.Sum256([]byte(configYAML))
+	return hex.EncodeToString(sum[:])
+}
+
+// Masters get 5m: a Zincati reboot takes their API away for about a minute, and
+// a shorter threshold had the healer reboot and then rebuild masters mid-update.
+func healerConfig(cfg config.Config) string {
+	// Auto-healer config carries the trustee PASSWORD — it belongs in a
+	// Secret, not a ConfigMap readable by anything with configmap read
+	// access. Values are %q-quoted so a password containing quotes/newlines
+	// cannot break out of (or inject into) the YAML document.
+	return fmt.Sprintf(`cluster-name: %q
+dry-run: false
+monitor-interval: 15s
+check-delay-after-add: 20m
+leader-elect: true
+healthcheck:
+  master:
+    - type: Endpoint
+      params:
+        unhealthy-duration: 5m
+        protocol: HTTPS
+        port: 6443
+        endpoints: ["/healthz"]
+        ok-codes: [200]
+    - type: NodeCondition
+      params:
+        unhealthy-duration: 5m
+        types: ["Ready"]
+        ok-values: ["True"]
+  worker:
+    - type: NodeCondition
+      params:
+        unhealthy-duration: 1m
+        types: ["Ready"]
+        ok-values: ["True"]
+openstack:
+  auth-url: %q
+  user-id: %q
+  password: %q
+  trust-id: %q
+  region: %q
+  ca-file: /etc/kubernetes/ca-bundle.crt`,
+		cfg.Shared.ClusterUUID,
+		cfg.Shared.AuthURL,
+		cfg.Shared.TrusteeUserID,
+		cfg.Shared.TrusteePassword,
+		cfg.Shared.TrustID,
+		cfg.Shared.RegionName,
+	)
 }
