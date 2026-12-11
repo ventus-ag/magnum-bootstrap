@@ -289,7 +289,7 @@ func registerAutoHealer(ctx *pulumi.Context, name string, cfg config.Config, opt
 					},
 					// The healer reads its config once, at start.
 					Annotations: pulumi.StringMap{
-						configHashAnnotation: pulumi.String(configHash(configYAML)),
+						configHashAnnotation: pulumi.String(configHash(cfg)),
 					},
 				},
 				Spec: &corev1.PodSpecArgs{
@@ -359,8 +359,11 @@ func registerAutoHealer(ctx *pulumi.Context, name string, cfg config.Config, opt
 
 const configHashAnnotation = "magnum.openstack.org/config-sha256"
 
-func configHash(configYAML string) string {
-	sum := sha256.Sum256([]byte(configYAML))
+// configHash leaves the password out: the annotation is readable by anyone who
+// can read the DaemonSet, and a new password comes with a new trustee user ID.
+func configHash(cfg config.Config) string {
+	cfg.Shared.TrusteePassword = ""
+	sum := sha256.Sum256([]byte(healerConfig(cfg)))
 	return hex.EncodeToString(sum[:])
 }
 

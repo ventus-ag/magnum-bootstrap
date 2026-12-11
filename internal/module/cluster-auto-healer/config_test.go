@@ -37,9 +37,13 @@ func TestHealerOutlastsAMasterReboot(t *testing.T) {
 }
 
 func TestConfigHashFollowsTheConfig(t *testing.T) {
-	a := configHash(healerConfig(config.Config{Shared: config.SharedConfig{TrustID: "a"}}))
-	b := configHash(healerConfig(config.Config{Shared: config.SharedConfig{TrustID: "b"}}))
-	if a == b || len(a) != 64 {
+	hash := func(trustID, password string) string {
+		return configHash(config.Config{Shared: config.SharedConfig{TrustID: trustID, TrusteePassword: password}})
+	}
+	if a, b := hash("a", "x"), hash("b", "x"); a == b || len(a) != 64 {
 		t.Errorf("config hashes %q and %q, want distinct sha256 hex", a, b)
+	}
+	if hash("a", "x") != hash("a", "y") {
+		t.Error("config hash depends on the password")
 	}
 }
