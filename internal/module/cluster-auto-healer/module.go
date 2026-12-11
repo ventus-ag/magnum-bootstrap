@@ -362,19 +362,20 @@ const configHashAnnotation = "magnum.openstack.org/config-sha256"
 // configHash leaves the password out: the annotation is readable by anyone who
 // can read the DaemonSet, and a new password comes with a new trustee user ID.
 func configHash(cfg config.Config) string {
-	cfg.Shared.TrusteePassword = ""
-	sum := sha256.Sum256([]byte(healerConfig(cfg)))
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		healerConfigFormat,
+		cfg.Shared.ClusterUUID,
+		cfg.Shared.AuthURL,
+		cfg.Shared.TrusteeUserID,
+		cfg.Shared.TrustID,
+		cfg.Shared.RegionName,
+	}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
 
 // Masters get 5m: a Zincati reboot takes their API away for about a minute, and
 // a shorter threshold had the healer reboot and then rebuild masters mid-update.
-func healerConfig(cfg config.Config) string {
-	// Auto-healer config carries the trustee PASSWORD — it belongs in a
-	// Secret, not a ConfigMap readable by anything with configmap read
-	// access. Values are %q-quoted so a password containing quotes/newlines
-	// cannot break out of (or inject into) the YAML document.
-	return fmt.Sprintf(`cluster-name: %q
+const healerConfigFormat = `cluster-name: %q
 dry-run: false
 monitor-interval: 15s
 check-delay-after-add: 20m
@@ -405,7 +406,12 @@ openstack:
   password: %q
   trust-id: %q
   region: %q
-  ca-file: /etc/kubernetes/ca-bundle.crt`,
+  ca-file: /etc/kubernetes/ca-bundle.crt`
+
+// Values are %q-quoted so a password containing quotes/newlines cannot break
+// out of (or inject into) the YAML document, which lives in a Secret.
+func healerConfig(cfg config.Config) string {
+	return fmt.Sprintf(healerConfigFormat,
 		cfg.Shared.ClusterUUID,
 		cfg.Shared.AuthURL,
 		cfg.Shared.TrusteeUserID,
