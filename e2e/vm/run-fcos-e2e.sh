@@ -45,8 +45,10 @@
 #                             also: scale-masters [1->MASTERS, needs MASTERS>=2],
 #                             node-metadata [worker label/taint lifecycle, needs WORKERS>=1],
 #                             component-args [label-driven apiserver/scheduler config + kube files],
-#                             cilium [flannel -> cilium switch of the running cluster])
+#                             cilium [flannel -> cilium switch of the running cluster],
+#                             flannel-return [cilium -> flannel, after cilium])
 #   NETWORK_DRIVER (unset = flannel; cilium creates the cluster on Cilium)
+#   NETWORK_DRIVER_GENERATION (unset = 0; when NETWORK_DRIVER last changed)
 #   WORKERS 0          MASTERS 1            MASTER_LB_ENABLED true
 #   MASTER_MEM_MB 2048 MASTER_CPUS 1        WORKER_MEM_MB 2048   WORKER_CPUS 1
 #   LB_MEM_MB 768      LB_CPUS 1
@@ -732,6 +734,7 @@ scenario_extra_flags() {
     [ -n "${WORKER_NODE_TAINTS:-}" ] && _out+=(-node-taints "$WORKER_NODE_TAINTS")
   fi
   [ -n "${NETWORK_DRIVER:-}" ] && _out+=(-network-driver "$NETWORK_DRIVER")
+  [ -n "${NETWORK_DRIVER_GENERATION:-}" ] && _out+=(-network-driver-generation "$NETWORK_DRIVER_GENERATION")
   return 0
 }
 
@@ -967,6 +970,33 @@ scenario_cilium() {
   gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-cilium"
   if [ "$TRIGGER" != agent ]; then  # see scenario_create
     gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-noop $GUEST_E2E_DIR/heat-params.create cilium"
+  fi
+}
+
+# scenario_flannel_return — take the Cilium cluster back to flannel the way a
+# network_driver label change does: every node gets NETWORK_DRIVER=flannel at a
+# newer NETWORK_DRIVER_GENERATION; master-0 stops Cilium, clears the nodes and
+# restarts the pods Cilium wired. Then the replay Heat does to a master outside
+# its batch: master-0 handed its older cilium definition stays on flannel.
+scenario_flannel_return() {
+  log "=== SCENARIO: flannel-return (cilium -> flannel switch) ==="
+  local mp i cilium_gen="${NETWORK_DRIVER_GENERATION:-0}"; mp="$(ssh_port master)"
+  NETWORK_DRIVER=flannel
+  NETWORK_DRIVER_GENERATION="$(date +%s)"
+  apply_master create "$KUBE_TAG"
+  i=1; while [ "$i" -lt "${MASTERS:-1}" ]; do apply_master_idx "$i" create "$KUBE_TAG"; i=$((i + 1)); done
+  i=0; while [ "$i" -lt "${WORKERS:-0}" ]; do apply_worker "$i" create "$KUBE_TAG"; i=$((i + 1)); done
+  if gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh cni-migration-pending"; then
+    apply_master create "$KUBE_TAG"
+  fi
+  gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-flannel"
+
+  log "--- replay: master-0 gets its older cilium definition ---"
+  ( NETWORK_DRIVER=cilium NETWORK_DRIVER_GENERATION="$cilium_gen"; apply_master create "$KUBE_TAG" )
+  gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-flannel"
+  apply_master create "$KUBE_TAG"
+  if [ "$TRIGGER" != agent ]; then  # see scenario_create
+    gssh "$mp" "$GUEST_E2E_DIR/guest-run.sh assert-noop $GUEST_E2E_DIR/heat-params.create flannel-return"
   fi
 }
 
@@ -1208,6 +1238,7 @@ main() {
       node-metadata) scenario_node_metadata;  record_scenario "$s" PASS "worker0 labels/taints add+delete (single+multiple) converged" ;;
       component-args) scenario_component_args; record_scenario "$s" PASS "kubeapi_options + kube_file + MostAllocated applied, missing-file guarded, cleared" ;;
       cilium)        scenario_cilium;         record_scenario "$s" PASS "flannel -> cilium, flannel pods restarted, steady state zero-change" ;;
+      flannel-return) scenario_flannel_return; record_scenario "$s" PASS "cilium -> flannel, nodes cleared, older replay ignored, steady state zero-change" ;;
       *) die "unknown scenario: $s" ;;
     esac
   done

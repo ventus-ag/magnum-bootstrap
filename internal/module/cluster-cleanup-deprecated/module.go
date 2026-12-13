@@ -2,6 +2,7 @@ package clustercleanupdeprecated
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
@@ -40,14 +41,33 @@ func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request)
 	}
 	executor := host.NewExecutor(req.Apply, req.Logger)
 	cleanupDeprecatedFlannel(executor, cfg)
-	if cfg.Shared.NetworkDriver == config.CiliumDriver && !clustercilium.FlannelStays(cfg) {
-		changes, warnings, err := finishCiliumMigration(ctx, executor)
-		res.Changes, res.Warnings = changes, warnings
-		if err != nil {
-			return res, err
-		}
+	var err error
+	switch {
+	case cfg.Shared.NetworkDriver == config.CiliumDriver && !clustercilium.FlannelStays(cfg):
+		res.Changes, res.Warnings, err = finishSwitch(ctx, executor, config.FlannelDriver, finishCiliumMigration)
+	case cfg.Shared.NetworkDriver == config.FlannelDriver && !clustercilium.CiliumStays(cfg) &&
+		!clustercilium.CiliumInTheWay():
+		res.Changes, res.Warnings, err = finishSwitch(ctx, executor, config.CiliumDriver, finishFlannelReturn)
 	}
-	return res, nil
+	return res, err
+}
+
+type finisher func(context.Context, *host.Executor, clustercilium.Marker) ([]host.Change, []string, error)
+
+// finishSwitch runs finish while the marker records a switch away from the
+// driver from.
+func finishSwitch(ctx context.Context, executor *host.Executor, from string, finish finisher) ([]host.Change, []string, error) {
+	out, err := executor.RunCapture(kubectl, kubeconfig, "-n", clustercilium.Namespace, "get", "configmap",
+		clustercilium.MigrationConfigMap, "--ignore-not-found=true", "-o", clustercilium.MarkerColumns)
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up the CNI migration marker: %w", err)
+	}
+	marker := clustercilium.ParseMarker(out)
+	// Markers from before the return to flannel name no driver.
+	if marker.Created == "" || (marker.From != from && (marker.From != "" || from != config.FlannelDriver)) {
+		return nil, nil, nil
+	}
+	return finish(ctx, executor, marker)
 }
 
 // cleanupDeprecatedFlannel removes the legacy pre-Helm flannel (a manifest

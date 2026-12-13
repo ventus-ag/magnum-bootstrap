@@ -12,7 +12,8 @@
 #   apply-expect-fail <heat-params> <name> <pattern>  reconcile must be refused with <pattern>
 #   assert-component-args set|clear  label-driven apiserver args, kube file, scheduler config
 #   assert-cilium                    cluster runs on Cilium, nothing of flannel left
-#   cni-migration-pending            exits 0 while the flannel -> Cilium pod sweep is unfinished
+#   assert-flannel                   cluster runs on flannel, nothing of Cilium left
+#   cni-migration-pending            exits 0 while a CNI switch's pod sweep is unfinished
 #
 # Files expected under /opt/e2e (scp'd by the host harness):
 #   bootstrap      the freshly built reconciler binary under test
@@ -386,6 +387,44 @@ cmd_assert_cilium() {
   return 1
 }
 
+cmd_assert_flannel() {
+  log "asserting the cluster runs on flannel"
+  local want="" ready="" left=""
+  for _ in $(seq 1 "$(scaled 60)"); do
+    want="$(kc -n kube-flannel get ds kube-flannel-ds -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || true)"
+    ready="$(kc -n kube-flannel get ds kube-flannel-ds -o jsonpath='{.status.numberReady}' 2>/dev/null || true)"
+    [ "${want:-0}" -ge 1 ] && [ "$want" = "$ready" ] && break
+    sleep 5
+  done
+  [ "${want:-0}" -ge 1 ] && [ "$want" = "$ready" ] || { err "flannel pods not ready (${ready:-0}/${want:-0})"; kc -n kube-flannel get pods -o wide >&2 || true; return 1; }
+
+  for left in cilium cilium-envoy magnum-cilium-retire; do
+    if kc -n kube-system get ds "$left" >/dev/null 2>&1; then err "DaemonSet $left still present"; return 1; fi
+  done
+  if kc -n kube-system get deploy cilium-operator >/dev/null 2>&1; then err "cilium-operator still present"; return 1; fi
+  if kc -n kube-system get configmap magnum-cni-migration >/dev/null 2>&1; then err "CNI migration marker not cleared"; return 1; fi
+  case "$(cat /var/lib/magnum/network-driver 2>/dev/null)" in
+    "flannel "*) ;;
+    *) err "master-0 not committed to flannel: $(cat /var/lib/magnum/network-driver 2>/dev/null)"; return 1 ;;
+  esac
+  for left in cilium_host cilium_vxlan; do
+    if ip link show "$left" >/dev/null 2>&1; then err "Cilium device $left still on the node"; return 1; fi
+  done
+  ip link show flannel.1 >/dev/null 2>&1 || { err "flannel.1 missing"; return 1; }
+  if [ -e /etc/cni/net.d/05-cilium.conflist ] || [ -e /sys/fs/bpf/cilium ]; then err "Cilium CNI configuration or BPF state left"; return 1; fi
+  if iptables-save 2>/dev/null | grep -q '^:CILIUM_'; then err "Cilium iptables chains left"; return 1; fi
+
+  for _ in $(seq 1 "$(scaled 60)"); do
+    if kc -n kube-system get pods --no-headers 2>/dev/null | grep -i coredns | grep -q '1/1 *Running'; then
+      log "cluster runs on flannel ($ready pod(s)), nothing of Cilium left, CoreDNS ready"; return 0
+    fi
+    sleep 5
+  done
+  err "CoreDNS not ready on flannel"
+  kc get pods -A -o wide >&2 || true
+  return 1
+}
+
 # cmd_assert_node_ready <node-name> — run on the master to confirm a specific
 # node (e.g. a joined worker) registered and reached Ready.
 cmd_assert_node_ready() {
@@ -712,6 +751,7 @@ main() {
     apply-expect-fail) cmd_apply_expect_fail "$@" ;;
     assert-component-args) cmd_assert_component_args "$@" ;;
     assert-cilium)    cmd_assert_cilium ;;
+    assert-flannel)   cmd_assert_flannel ;;
     cni-migration-pending) kc -n kube-system get configmap magnum-cni-migration >/dev/null 2>&1 ;;
     cert-hashes)      cmd_cert_hashes ;;
     dump-state)       cmd_dump_state ;;

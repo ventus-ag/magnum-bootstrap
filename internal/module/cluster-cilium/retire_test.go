@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
@@ -34,11 +35,15 @@ echo "$*" >> "$dir/calls"
 verb="$4"; [ "$1" = "--kubeconfig=/etc/kubernetes/admin.conf" ] && [ "$2" != "-n" ] && verb="$2"
 [ -e "$dir/fail-$verb" ] && exit 1
 case "$*" in
-  *"get daemonset"*) [ -e "$dir/ds-$3-$6" ] && echo "daemonset.apps/$6"; exit 0 ;;
+  *"get daemonset"*"-o name") [ -e "$dir/ds-$3-$6" ] && echo "daemonset.apps/$6"; exit 0 ;;
+  *"get daemonset"*) cat "$dir/ds-$3-$6" 2>/dev/null; exit 0 ;;
+  *"get configmap"*) cat "$dir/marker" 2>/dev/null; exit 0 ;;
   *"get nodes"*) cat "$dir/nodes" ;;
+  *"get pods"*) cat "$dir/retired" 2>/dev/null; exit 0 ;;
   *"delete configmap magnum-cni-migration"*) rm -f "$dir/marker" ;;
-  *"create configmap"*) echo marker > "$dir/marker" ;;
+  *"create configmap"*) printf '2026-12-14T10:00:00Z\t%s\n' "${7#--from-literal=from=}" > "$dir/marker" ;;
   *"delete daemonset"*) rm -f "$dir/ds-$3-$6" ;;
+  *" apply -f "*) cp "$4" "$dir/applied" ;;
 esac
 `
 	path := filepath.Join(dir, "kubectl")
@@ -46,14 +51,18 @@ esac
 		t.Fatal(err)
 	}
 	prevKubectl, prevChart, prevImage, prevAdopted := kubectl, probeChartRepo, probeImage, config.AdoptedDriverFile
+	prevManifest, prevWait, prevPoll := retireManifestFile, retireWait, retirePoll
+	retireManifestFile, retireWait, retirePoll = filepath.Join(dir, "cilium-retire.json"), 300*time.Millisecond, 10*time.Millisecond
 	kubectl = path
-	probeChartRepo = func(context.Context) error { return nil }
+	probeChartRepo = func(context.Context, string) error { return nil }
 	probeImage = func(context.Context, string) error { return nil }
 	config.AdoptedDriverFile = filepath.Join(dir, "network-driver")
 	t.Cleanup(func() {
 		kubectl, probeChartRepo, probeImage, config.AdoptedDriverFile = prevKubectl, prevChart, prevImage, prevAdopted
+		retireManifestFile, retireWait, retirePoll = prevManifest, prevWait, prevPoll
 		flannelInTheWay.Store(false)
-		previewCommits.Store(false)
+		ciliumInTheWay.Store(false)
+		previewDriver.Store("")
 	})
 
 	c := fakeCluster{t: t, dir: dir}
@@ -135,7 +144,7 @@ func TestTakeOverRefusesAnUnfitClusterUntouched(t *testing.T) {
 			c.touch("nodes", "master-0\t6.8.5\nworker-0\t5.4.0-150-generic\n")
 		},
 		"chart repository unreachable": func(fakeCluster) {
-			probeChartRepo = func(context.Context) error { return errors.New("dial tcp: i/o timeout") }
+			probeChartRepo = func(context.Context, string) error { return errors.New("dial tcp: i/o timeout") }
 		},
 		"operator image missing": func(fakeCluster) {
 			probeImage = func(_ context.Context, image string) error {
@@ -382,9 +391,14 @@ func (m *releaseCounter) Call(args pulumi.MockCallArgs) (resource.PropertyMap, e
 
 func registeredReleases(t *testing.T) int32 {
 	t.Helper()
+	return registeredReleasesFor(t, firstMaster)
+}
+
+func registeredReleasesFor(t *testing.T, cfg config.Config) int32 {
+	t.Helper()
 	mocks := &releaseCounter{}
 	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
-		_, err := (Module{}).Register(ctx, "cluster-cilium", &moduleapi.HeatParamsComponent{Cfg: firstMaster})
+		_, err := (Module{}).Register(ctx, "cluster-cilium", &moduleapi.HeatParamsComponent{Cfg: cfg})
 		return err
 	}, pulumi.WithMocks("magnum-bootstrap", "node-c-master-0", mocks))
 	if err != nil {

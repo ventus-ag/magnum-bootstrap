@@ -253,12 +253,12 @@ Changing a flannel cluster to `cilium` is one disruptive reconcile of master-0:
    goes on, carries the reason as a warning (`reconciler-last-run.json`, the
    log) and every later master-0 run, the nightly one included, tries again.
    `preview` runs the same checks and plans what `up` would do.
-2. master-0 commits: it writes `/var/lib/magnum/network-driver`, records the
-   switch in the `magnum-cni-migration` ConfigMap, then deletes the flannel
-   DaemonSet. From the commitment on it ignores `NETWORK_DRIVER=flannel` (Heat
-   re-applies a master's older definition while it rolls the other masters)
-   and finishes the switch on its next run if this one dies. There is no way
-   back to flannel.
+2. master-0 commits: it writes `/var/lib/magnum/network-driver`
+   (`cilium <generation>`), records the switch in the `magnum-cni-migration`
+   ConfigMap, then deletes the flannel DaemonSet. From the commitment on it
+   leaves Cilium only for a `NETWORK_DRIVER_GENERATION` newer than the one it
+   committed (Heat re-applies a master's older definition while it rolls the
+   other masters) and finishes the switch on its next run if this one dies.
 3. The Cilium release is installed. An init container of each agent deletes
    `cni0` and `flannel.1` on its node, which frees the VXLAN port. It acts
    only while `flannel.1` is there, so a `cni0` bridge made later by another
@@ -279,6 +279,37 @@ until the node reboots; nothing references them. With `CONTAINER_INFRA_PREFIX`
 set the images are pulled as `<prefix>cilium`, `<prefix>operator-generic` and
 `<prefix>cilium-envoy` with the chart's tags; a mirror that lacks the first two
 refuses the switch in step 1.
+
+### Back to flannel
+
+The fork stamps the `network_driver_generation` label whenever the driver
+changes, so setting `network_driver` back to `flannel` reaches master-0 as a
+newer generation. That is again one disruptive reconcile of master-0:
+
+1. `cluster-cilium` checks that the flannel chart repository answers and that
+   the flannel images are served. A cluster that fails stays on Cilium, with a
+   warning, and every later run tries again.
+2. It records the switch in the ConfigMap (`from=cilium`), commits
+   `flannel <generation>`, deletes the `cilium` and `cilium-envoy`
+   DaemonSets, and starts the `magnum-cilium-retire` DaemonSet in
+   `kube-system` (the agent image, host network, privileged). Its init
+   container waits for the agent to stop, then deletes on its node the
+   Cilium CNI configuration, the `lxc*`, `cilium_host` and `cilium_vxlan`
+   devices, the BPF programs (tcx links on the node's own NIC too), the
+   policy-routing rules and the `CILIUM_*` iptables chains, whose MASQUERADE
+   rule would otherwise rewrite flannel's pod-to-pod traffic. master-0 waits
+   up to 3 minutes for every node whose kubelet reports to be cleared.
+3. The flannel release is installed; Pulumi uninstalls the Cilium release at
+   the end of the run. Cilium's CRDs stay.
+4. `cluster-cleanup-deprecated` restarts, on each node whose retire pod and
+   flannel pod are ready, the pods made before the node was cleared, then
+   deletes the retire DaemonSet and the ConfigMap. Its wait and its failure
+   when no flannel pod is ready mirror step 4 above.
+
+Flannel enforces no NetworkPolicy: policies stay in the API and stop
+applying. A run whose return fails keeps flannel out, so it never runs next to
+Cilium agents nobody stopped; a switch to Cilium while a return is unfinished
+deletes the retire DaemonSet first.
 
 ## Runtime and GPU Operator updates
 

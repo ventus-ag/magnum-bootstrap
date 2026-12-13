@@ -230,9 +230,10 @@ jobs:
             kube_tag_upgrade: ${{ github.event.inputs.kube_tag_upgrade || 'v1.31.6' }}
             # component-args: label-driven apiserver/scheduler config + kube
             # files, the missing-file guard, and removal (master-only).
-            # cilium: flannel -> Cilium switch; the scenarios after it run on
+            # cilium: flannel -> Cilium switch; ca-rotate and upgrade run on
             # Cilium (needs Kubernetes >= 1.30 and one minor per upgrade).
-            scenarios: ${{ github.event.inputs.scenarios || 'create component-args cilium ca-rotate upgrade periodic' }}
+            # flannel-return: back to flannel, so periodic runs on flannel.
+            scenarios: ${{ github.event.inputs.scenarios || 'create component-args cilium ca-rotate upgrade flannel-return periodic' }}
             workers: 0
             # Distinct slot offset so this leg's subnet/mcast/host-ports never
             # collide with the concurrently-scheduled `latest` leg on a host

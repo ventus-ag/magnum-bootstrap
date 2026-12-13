@@ -190,3 +190,75 @@ func TestLoadKeepsACommittedClusterOnCilium(t *testing.T) {
 		t.Errorf("NetworkDriver = %q after the cluster moved to Cilium", got)
 	}
 }
+
+// Only a newer request leaves the committed driver: Heat replays the older
+// definition of a member outside its batch.
+func TestLoadTakesAnotherDriverOnlyForANewerGeneration(t *testing.T) {
+	dir := t.TempDir()
+	prev := AdoptedDriverFile
+	AdoptedDriverFile = dir + "/network-driver"
+	t.Cleanup(func() { AdoptedDriverFile = prev })
+	path := dir + "/heat-params"
+
+	load := func(driver, generation string) Config {
+		t.Helper()
+		params := "NODEGROUP_ROLE=master\nINSTANCE_NAME=c1-master-0\nNETWORK_DRIVER=" + driver + "\n"
+		if generation != "" {
+			params += "NETWORK_DRIVER_GENERATION=" + generation + "\n"
+		}
+		if err := writeTestFile(path, params); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+
+	cases := []struct {
+		committed, driver, generation, want string
+	}{
+		{"cilium\n", "flannel", "", "cilium"},
+		{"cilium\n", "flannel", "1700000000", "flannel"},
+		{"flannel 1700000000\n", "cilium", "0", "flannel"},
+		{"flannel 1700000000\n", "cilium", "1700000000", "flannel"},
+		{"flannel 1700000000\n", "cilium", "1800000000", "cilium"},
+		{"flannel 1700000000\n", "flannel", "", "flannel"},
+		{"calico\n", "flannel", "", "flannel"},
+	}
+	for _, tc := range cases {
+		if err := writeTestFile(AdoptedDriverFile, tc.committed); err != nil {
+			t.Fatal(err)
+		}
+		cfg := load(tc.driver, tc.generation)
+		if got := cfg.Shared.NetworkDriver; got != tc.want {
+			t.Errorf("committed %q, asked %s at %q: NetworkDriver = %q, want %q",
+				tc.committed, tc.driver, tc.generation, got, tc.want)
+		}
+	}
+	if got := load("flannel", "42").Shared.NetworkDriverGeneration; got != 42 {
+		t.Errorf("NetworkDriverGeneration = %d, want 42", got)
+	}
+}
+
+func TestDriverCommitmentRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	prev := AdoptedDriverFile
+	AdoptedDriverFile = dir + "/network-driver"
+	t.Cleanup(func() { AdoptedDriverFile = prev })
+
+	if _, ok := CommittedNetworkDriver(); ok {
+		t.Fatal("a commitment without the file")
+	}
+	want := DriverCommitment{Driver: FlannelDriver, Generation: 1700000000}
+	if err := writeTestFile(AdoptedDriverFile, want.String()); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := CommittedNetworkDriver(); !ok || got != want {
+		t.Errorf("CommittedNetworkDriver() = %+v, %v; want %+v", got, ok, want)
+	}
+	if CiliumAdopted() {
+		t.Error("CiliumAdopted() on a cluster committed to flannel")
+	}
+}

@@ -105,13 +105,16 @@ case "$*" in
   *"get configmap"*) cat "$dir/marker" 2>/dev/null; exit 0 ;;
   *"get daemonset"*) cat "$dir/installed" 2>/dev/null; exit 0 ;;
   *"get nodes"*) cat "$dir/nodes" ;;
+  *"app=magnum-cilium-retire"*) cat "$dir/retired" ;;
+  *"app=flannel"*) cat "$dir/flannels" ;;
   *"k8s-app=cilium"*"metadata.name"*) cat "$dir/agent-pods" ;;
   *" exec "*) ;;
   *"k8s-app=cilium"*) cat "$dir/agents" ;;
   *"get ciliumendpoints"*) cat "$dir/endpoints" ;;
   *"get pods -A"*) cat "$dir/pods" ;;
   *"delete pod"*) [ ! -e "$dir/fail-delete" ] ;;
-  *"delete configmap"*) rm -f "$dir/marker" ;;
+  *"delete configmap magnum-cni-migration"*|*"delete configmap/magnum-cni-migration"*) rm -f "$dir/marker" ;;
+  *"delete daemonset/magnum-cilium-retire"*) rm -f "$dir/retire-ds" ;;
 esac
 `
 	path := filepath.Join(dir, "kubectl")
@@ -169,7 +172,8 @@ func (c fakeCluster) installedAt(at time.Time) {
 
 func (c fakeCluster) finish() ([]host.Change, []string) {
 	c.t.Helper()
-	changes, warnings, err := finishCiliumMigration(context.Background(), host.NewExecutor(true, nil))
+	changes, warnings, err := finishSwitch(context.Background(), host.NewExecutor(true, nil),
+		config.FlannelDriver, finishCiliumMigration)
 	if err != nil {
 		c.t.Fatalf("finishCiliumMigration: %v", err)
 	}
@@ -307,7 +311,7 @@ func TestFinishCiliumMigrationGivesAResumedSwitchItsRollout(t *testing.T) {
 			c.set("agents", "node-a\tFalse\n")
 
 			started := time.Now()
-			_, _, err := finishCiliumMigration(context.Background(), host.NewExecutor(true, nil))
+			_, _, err := finishSwitch(context.Background(), host.NewExecutor(true, nil), config.FlannelDriver, finishCiliumMigration)
 
 			if err == nil || !strings.Contains(err.Error(), "no pod network") {
 				t.Fatalf("finishCiliumMigration error = %v, want the missing pod network reported in the end", err)
@@ -332,7 +336,7 @@ func TestFinishCiliumMigrationFailsWhenNoAgentIsReady(t *testing.T) {
 			c.set("nodes", "node-a\tTrue\nnode-b\tTrue\n")
 			c.set("agents", "node-a\tFalse\n")
 
-			_, _, err := finishCiliumMigration(context.Background(), host.NewExecutor(true, nil))
+			_, _, err := finishSwitch(context.Background(), host.NewExecutor(true, nil), config.FlannelDriver, finishCiliumMigration)
 
 			if err == nil || !strings.Contains(err.Error(), "no pod network") {
 				t.Fatalf("finishCiliumMigration error = %v, want the missing pod network reported", err)
@@ -354,7 +358,7 @@ func TestFinishCiliumMigrationStopsWithTheRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	changes, _, err := finishCiliumMigration(ctx, host.NewExecutor(true, nil))
+	changes, _, err := finishSwitch(ctx, host.NewExecutor(true, nil), config.FlannelDriver, finishCiliumMigration)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("finishCiliumMigration error = %v, want the cancelled run", err)
