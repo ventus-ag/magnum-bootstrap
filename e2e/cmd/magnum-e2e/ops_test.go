@@ -84,6 +84,19 @@ func TestEnableAutoscalerLabels(t *testing.T) {
 	}
 }
 
+func TestDisableAutoscalerLabel(t *testing.T) {
+	r := &runner{cfg: config{extraLabels: "kube_tag=v1.33.13"}}
+	r.disableAutoscalerLabel()
+	if r.cfg.extraLabels != "kube_tag=v1.33.13,auto_scaling_enabled=false" {
+		t.Errorf("labels = %q", r.cfg.extraLabels)
+	}
+	user := &runner{cfg: config{extraLabels: "auto_scaling_enabled=true"}}
+	user.disableAutoscalerLabel()
+	if user.cfg.extraLabels != "auto_scaling_enabled=true" {
+		t.Errorf("user label not kept: %q", user.cfg.extraLabels)
+	}
+}
+
 func TestParseOps(t *testing.T) {
 	ops, err := parseOps("upgrade, ca-rotate ,resize-workers=3,add-nodepool=2")
 	if err != nil {

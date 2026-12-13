@@ -816,7 +816,10 @@ every scenario's create + ladder rung.
 worker nodegroup UP past 2 then back DOWN. If the chain contains `autoscale`,
 `run()` injects `auto_scaling_enabled=true,min_node_count,max_node_count`
 (lowercase Magnum labels, `AUTOSCALE_MIN`/`AUTOSCALE_MAX`, default 1/3) at create
-so master-0 deploys `openstack-autoscaler-manager`. The op: wait that Deployment
+so master-0 deploys `openstack-autoscaler-manager` (`disable-autoscaler` too).
+Every other chain pins `auto_scaling_enabled=false`: the public templates turn
+the autoscaler on with min 0, and its resizes land mid-op (a resize sent during
+an update cancels that update in Heat). The op: wait that Deployment
 Ready → **patch its scale-down flags short** (`scale-down-delay-after-add`,
 `-unneeded-time`, `scan-interval` → ~20s, via idempotent `ensureFastTiming`: it
 patches only if missing, waits the rollout, then **re-reads to verify the flags
