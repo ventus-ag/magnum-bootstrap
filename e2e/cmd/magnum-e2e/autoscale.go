@@ -46,14 +46,8 @@ func isControlPlane(node *corev1.Node) bool {
 // the worker nodegroup's min/max come from MIN_NODE_COUNT/MAX_NODE_COUNT). Magnum
 // cluster labels are lowercase. Existing user-supplied labels win.
 func (r *runner) enableAutoscalerLabels() {
-	existing := map[string]bool{}
-	for kv := range strings.SplitSeq(r.cfg.extraLabels, ",") {
-		if k, _, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
-			existing[strings.TrimSpace(k)] = true
-		}
-	}
 	add := func(k, v string) {
-		if existing[k] {
+		if r.hasCreateLabel(k) {
 			return
 		}
 		if r.cfg.extraLabels != "" {
@@ -72,6 +66,26 @@ func (r *runner) enableAutoscalerLabels() {
 	}
 	r.log("autoscale: enabling cluster-autoscaler at create (min=%d max=%d, workers=%d) — labels: %s",
 		r.cfg.autoscaleMin, r.cfg.autoscaleMax, r.cfg.nodeCount, r.cfg.extraLabels)
+}
+
+// disableAutoscalerLabel turns off the cluster-autoscaler a template may
+// enable: it resizes the worker nodegroup on its own (down to min_node_count,
+// 0 on the public templates), and a resize sent while another update runs
+// makes Heat cancel that update. An explicit user label wins.
+func (r *runner) disableAutoscalerLabel() {
+	if r.hasCreateLabel("auto_scaling_enabled") {
+		return
+	}
+	r.setCreateLabel("auto_scaling_enabled", "false")
+}
+
+func (r *runner) hasCreateLabel(key string) bool {
+	for kv := range strings.SplitSeq(r.cfg.extraLabels, ",") {
+		if k, _, ok := strings.Cut(strings.TrimSpace(kv), "="); ok && strings.TrimSpace(k) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // autoscaleCycle proves the cluster-autoscaler scales the worker nodegroup UP

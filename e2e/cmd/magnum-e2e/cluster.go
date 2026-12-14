@@ -262,21 +262,19 @@ func (r *runner) run(ctx context.Context) error {
 	}
 	r.log("op chain (%d): %s", len(ops), formatOps(ops))
 
-	// If the chain drives the cluster-autoscaler, the cluster must be CREATEd with
-	// it enabled (master-0 deploys the autoscaler from AUTO_SCALING_ENABLED + the
-	// worker nodegroup's min/max). Inject the labels before create.
-	if opsContain(ops, "autoscale") {
+	// A chain that drives the cluster-autoscaler (autoscale) or prunes it
+	// (disable-autoscaler) needs it deployed at create, with min/max pinned.
+	// Every other chain runs without it: it would resize the workers behind
+	// the ops' back.
+	if opsContain(ops, "autoscale") || opsContain(ops, "disable-autoscaler") {
 		r.enableAutoscalerLabels()
+	} else {
+		r.disableAutoscalerLabel()
 	}
 
 	// component-toggle ops need a defined starting state at create so the toggle
 	// is a real transition the reconciler must act on:
-	//   - disable-autoscaler: cluster-autoscaler must be ON to then prune it
-	//     (enableAutoscalerLabels also pins min/max so the chart deploys cleanly).
 	//   - enable-metrics-server: metrics-server must be OFF so enabling installs it.
-	if opsContain(ops, "disable-autoscaler") {
-		r.enableAutoscalerLabels()
-	}
 	if opsContain(ops, "enable-metrics-server") {
 		r.setCreateLabel("metrics_server_enabled", "false")
 	}

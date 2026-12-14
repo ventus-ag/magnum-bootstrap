@@ -280,7 +280,9 @@ balloon Deployment with hostname anti-affinity forces pending pods) and back
 **down** to the floor. It enables the autoscaler at create
 (`auto_scaling_enabled` + `min_node_count`/`max_node_count`, `AUTOSCALE_MIN`/`MAX`,
 default 1/3) and patches the deployed autoscaler's scale-down timers short so the
-down phase finishes in minutes.
+down phase finishes in minutes. A chain with neither `autoscale` nor
+`disable-autoscaler` is created with `auto_scaling_enabled=false`, so no
+autoscaler resizes workers behind its ops.
 
 **`version-ladder` scenario** — a long multi-version upgrade walk that re-runs the
 full cloud-integration check **and** an autoscale up/down at each step. It is part
