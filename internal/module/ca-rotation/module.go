@@ -224,6 +224,9 @@ func hardRotateRequested(cfg config.Config) (bool, string) {
 	}
 	for _, name := range leafNames(cfg.Role()) {
 		leaf := certDir + "/" + name + ".crt"
+		if name == nodeManagerLeaf && !nonEmpty(leaf) {
+			continue // nodes from before the node-manager identity have none yet
+		}
 		if broken, why := certutil.CertFileNeedsRefresh(leaf); broken {
 			reasons = append(reasons, name+".crt "+why)
 			continue
@@ -1143,6 +1146,8 @@ func generateNewMaterial(cfg config.Config, rotationID string, role config.Role)
 	if newMaterialComplete(newDir, role, specs, cfg) {
 		return nil
 	}
+	newCAPath := filepath.Join(newDir, "ca.crt")
+	missing := missingLeafSpecs(newDir, specs)
 
 	client := magnumapi.NewClient(cfg.Shared.AuthURL, cfg.Shared.MagnumURL,
 		cfg.Shared.TrusteeUserID, cfg.Shared.TrusteePassword,
@@ -1152,17 +1157,26 @@ func generateNewMaterial(cfg config.Config, rotationID string, role config.Role)
 		return fmt.Errorf("ca-rotation: keystone auth: %w", err)
 	}
 
-	caPEM, err := client.FetchCACert(token)
-	if err != nil {
-		return fmt.Errorf("ca-rotation: fetch CA: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(newDir, "ca.crt"), []byte(caPEM), 0o444); err != nil {
-		return err
+	if !nonEmpty(newCAPath) {
+		caPEM, err := client.FetchCACert(token)
+		if err != nil {
+			return fmt.Errorf("ca-rotation: fetch CA: %w", err)
+		}
+		if err := os.WriteFile(newCAPath, []byte(caPEM), 0o444); err != nil {
+			return err
+		}
 	}
 
-	signed, err := magnumapi.GenerateAndSignCerts(client, token, specs)
+	// Only the leaves the staging lacks: a resumed rotation staged by an older
+	// binary keeps the leaves it already installed or is about to.
+	signed, err := magnumapi.GenerateAndSignCerts(client, token, missing)
 	if err != nil {
 		return fmt.Errorf("ca-rotation: sign certs: %w", err)
+	}
+	for _, s := range signed {
+		if !certutil.LeafPEMSignedByCAFile([]byte(s.CertPEM), newCAPath) {
+			return fmt.Errorf("ca-rotation: Magnum signed %s with another CA than this rotation staged; the cluster CA changed again since — re-run the CA rotation", s.Spec.Name)
+		}
 	}
 	for _, s := range signed {
 		if err := os.WriteFile(filepath.Join(newDir, s.Spec.Name+".key"), []byte(s.KeyPEM), 0o440); err != nil {
@@ -1182,6 +1196,17 @@ func generateNewMaterial(cfg config.Config, rotationID string, role config.Role)
 		}
 	}
 	return nil
+}
+
+// missingLeafSpecs returns the specs whose staged certificate or key is absent.
+func missingLeafSpecs(newDir string, specs []magnumapi.CertSpec) []magnumapi.CertSpec {
+	var missing []magnumapi.CertSpec
+	for _, s := range specs {
+		if !nonEmpty(filepath.Join(newDir, s.Name+".crt")) || !nonEmpty(filepath.Join(newDir, s.Name+".key")) {
+			missing = append(missing, s)
+		}
+	}
+	return missing
 }
 
 func newMaterialComplete(newDir string, role config.Role, specs []magnumapi.CertSpec, cfg config.Config) bool {
@@ -1290,15 +1315,25 @@ func workerCertSpecs(cfg config.Config) []magnumapi.CertSpec {
 		{Name: "proxy", CN: "system:kube-proxy", O: "system:node-proxier",
 			KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+		{Name: nodeManagerLeaf, CN: "magnum:node-manager:" + cfg.Shared.InstanceName, O: "magnum:node-manager",
+			KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
 	}
 }
+
+// nodeManagerLeaf is the worker's own identity for node metadata. The rotation
+// must re-sign it like every leaf worker-certificates keeps: one left on the old
+// CA stops chaining once finalize narrows ca.crt, and the next ordinary run
+// then re-fetches the CA from Barbican — already the next CA when another
+// rotation was triggered meanwhile, which cut the node off the cluster.
+const nodeManagerLeaf = "node-manager"
 
 // leafNames returns the leaf cert base names (no extension) for a role.
 func leafNames(role config.Role) []string {
 	if role == config.RoleMaster {
 		return []string{"server", "kubelet", "admin", "proxy", "controller", "scheduler"}
 	}
-	return []string{"kubelet", "proxy"}
+	return []string{"kubelet", "proxy", nodeManagerLeaf}
 }
 
 // leafFiles returns the leaf cert/key file names for a role.

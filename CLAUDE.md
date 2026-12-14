@@ -462,6 +462,20 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
   the canonical CA. Cross-node coordination for a mass-expiry on a **normal**
   reconcile is impossible (the coordinating API is what is down); per-node
   self-heal + emergent etcd-quorum re-form is accepted.
+- **Rotation in flight** (`worker-certs` `rotationInFlight`): Magnum swaps the
+  CA in Barbican when `ca-rotate` is triggered, minutes before the Heat run
+  reaches the nodes. A worker's ordinary run in between (the nightly timer)
+  that re-fetches the CA does not install one that ca.crt lacks and none of
+  its leaves is signed by while a leaf still chains to ca.crt: it warns and
+  leaves trust to the rotation. Masters are covered by the `ca.key` pair check.
+  The rotation re-signs every leaf the cert modules keep — on workers
+  `kubelet`, `proxy` and `node-manager` (`leafNames`). A `node-manager` left
+  on the old CA (before 2026-12-14) broke its chain at finalize; the next
+  nightly run, landing between a second trigger and its Heat run, installed
+  the next CA new-only and cut the worker off: smoke e2e, repeated ca-rotate,
+  hung `UPDATE_IN_PROGRESS` at the prepare barrier. A resumed rotation staged
+  without it signs only the missing leaves, refusing any not signed by the
+  staged CA.
 - **CA-pair guard + fail-fast on an unrecoverable expired cluster**
   (`master-certs`/`worker-certs`): when the live CA is expired, the cert modules
   re-fetch it from Barbican — but on a mass-expiry the cluster's CA can itself be

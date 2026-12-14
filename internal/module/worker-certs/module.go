@@ -84,6 +84,7 @@ func (Module) Run(_ context.Context, cfg config.Config, req moduleapi.Request) (
 
 	caCertPath := certDir + "/ca.crt"
 	caNeedsRefresh, _ := certutil.CertFileNeedsRefresh(caCertPath)
+	caUsable := !caNeedsRefresh
 
 	// Auto-heal "changed by client": when any live leaf no longer chains to the
 	// on-disk CA (the CA or a leaf was replaced out from under us), re-fetch the
@@ -231,6 +232,10 @@ func (Module) Run(_ context.Context, cfg config.Config, req moduleapi.Request) (
 				req.Logger.Warnf("worker-certificates: %s", msg)
 				return moduleapi.Result{Warnings: []string{msg}}, fmt.Errorf("worker-certificates: %s", msg)
 			}
+		} else if caUsable && rotationInFlight(caCertPath, []byte(caPEM), certDir, specs) {
+			msg := "Barbican serves a CA that neither ca.crt nor any certificate of this node traces to, while they still match each other: a CA rotation is under way — leaving this node's trust to it"
+			req.Logger.Warnf("worker-certificates: %s", msg)
+			return moduleapi.Result{Changes: changes, Warnings: []string{msg}, Outputs: map[string]string{"certDir": certDir}}, nil
 		} else if _, statErr := os.Stat(caKeyPath); statErr == nil && !certutil.CertPEMMatchesKeyFile([]byte(caPEM), caKeyPath) {
 			// A worker carrying a hand-restored ca.key: installing a Barbican CA
 			// that does not pair with it would flip this node's trust away from
@@ -434,6 +439,32 @@ func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatPar
 		return nil, err
 	}
 	return res, nil
+}
+
+// rotationInFlight reports whether fetchedCA is a CA this node has not moved to
+// yet: ca.crt lacks it, no certificate of the node is signed by it, and one
+// still chains to ca.crt. Magnum swaps the CA in Barbican when a rotation is
+// triggered, before its Heat run reaches the nodes; installing it from an
+// ordinary run in between cuts the node off the control plane.
+func rotationInFlight(caCertPath string, fetchedCA []byte, certDir string, specs []magnumapi.CertSpec) bool {
+	live, err := os.ReadFile(caCertPath)
+	if err != nil || certutil.BundleContainsCertPEM(live, fetchedCA) {
+		return false
+	}
+	anchored := false
+	for _, spec := range specs {
+		leaf, err := os.ReadFile(fmt.Sprintf("%s/%s.crt", certDir, spec.Name))
+		if err != nil {
+			continue
+		}
+		if certutil.LeafPEMSignedByCAPEM(leaf, fetchedCA) {
+			return false
+		}
+		if certutil.LeafPEMSignedByCAFile(leaf, caCertPath) {
+			anchored = true
+		}
+	}
+	return anchored
 }
 
 // anyLeafPEMChainBroken reports whether any freshly signed certificate fails to

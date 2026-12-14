@@ -479,6 +479,20 @@ func LeafPEMSignedByCAFile(leafPEM []byte, caPath string) bool {
 	return false
 }
 
+// LeafPEMSignedByCAPEM reports whether the PEM-encoded leaf was signed by the
+// first certificate in caPEM. Unparseable input reports false.
+func LeafPEMSignedByCAPEM(leafPEM, caPEM []byte) bool {
+	leaf, err := parseCertPEM(leafPEM)
+	if err != nil {
+		return false
+	}
+	ca, err := parseCertPEM(caPEM)
+	if err != nil {
+		return false
+	}
+	return leafSignedBy(leaf, ca)
+}
+
 // CertMatchingKeyPEM returns the single PEM-encoded certificate inside bundlePEM
 // whose public half belongs to keyPEM.
 //
