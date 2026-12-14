@@ -28,9 +28,10 @@ const (
 	Namespace   = "kube-system"
 	DaemonSet   = "cilium"
 
-	// MigrationConfigMap marks a switch whose pods are still wired to flannel,
-	// for cluster-cleanup-deprecated. It lives in the cluster to survive a
-	// run that dies in between and a replaced master-0.
+	// MigrationConfigMap marks a switch whose pods are still wired to the
+	// driver its "from" key names, for cluster-cleanup-deprecated. It lives in
+	// the cluster to survive a run that dies in between and a replaced
+	// master-0.
 	MigrationConfigMap = "magnum-cni-migration"
 
 	// MinKubeMinor is the oldest Kubernetes minor a maintained Cilium supports.
@@ -41,7 +42,7 @@ const (
 	kubeconfig       = "--kubeconfig=/etc/kubernetes/admin.conf"
 	flannelDS        = "kube-flannel-ds"
 	flannelLabel     = "app=flannel"
-	flannelTimeout   = "--timeout=120s"
+	deleteTimeout    = "--timeout=120s"
 )
 
 var kubectl = "/srv/magnum/bin/kubectl"
@@ -57,17 +58,33 @@ var errSwitchRefused = errors.New("the cluster cannot move to Cilium yet")
 // still runs then, and must not install Cilium next to it.
 var flannelInTheWay atomic.Bool
 
-// previewCommits stands in for the commitment a dry run cannot write.
-var previewCommits atomic.Bool
+// previewDriver stands in for the commitment a dry run cannot write.
+var previewDriver atomic.Value
+
+// committedDriver is the driver master-0 committed the cluster to, "" before
+// any switch.
+func committedDriver() string {
+	if driver, _ := previewDriver.Load().(string); driver != "" {
+		return driver
+	}
+	c, _ := config.CommittedNetworkDriver()
+	return c.Driver
+}
 
 func committed() bool {
-	return config.CiliumAdopted() || previewCommits.Load()
+	return committedDriver() == config.CiliumDriver
 }
 
 // FlannelStays reports whether master-0 was asked for Cilium while flannel is
 // still the cluster's network.
 func FlannelStays(cfg config.Config) bool {
 	return cfg.IsFirstMaster() && cfg.Shared.NetworkDriver == config.CiliumDriver && !committed()
+}
+
+// CiliumStays reports whether master-0 was asked for flannel while Cilium is
+// still the cluster's network.
+func CiliumStays(cfg config.Config) bool {
+	return cfg.IsFirstMaster() && cfg.Shared.NetworkDriver == config.FlannelDriver && committed()
 }
 
 // chartVersions steps one Cilium minor at a time along the Kubernetes minors:
@@ -101,11 +118,22 @@ func chartVersion(kubeTag string) string {
 }
 
 func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
-	if cfg.Shared.NetworkDriver != config.CiliumDriver || !cfg.IsFirstMaster() {
+	if !cfg.IsFirstMaster() {
 		return clusterhelm.SkipResult()
 	}
 	flannelInTheWay.Store(false)
-	previewCommits.Store(false)
+	ciliumInTheWay.Store(false)
+	previewDriver.Store("")
+	switch cfg.Shared.NetworkDriver {
+	case config.CiliumDriver:
+		return runTakeOver(ctx, cfg, req)
+	case config.FlannelDriver:
+		return runHandBack(ctx, cfg, req)
+	}
+	return clusterhelm.SkipResult()
+}
+
+func runTakeOver(ctx context.Context, cfg config.Config, req moduleapi.Request) (moduleapi.Result, error) {
 	changes, err := takeOver(ctx, cfg, host.NewExecutor(req.Apply, req.Logger))
 	switch {
 	case errors.Is(err, errSwitchRefused):
@@ -123,7 +151,9 @@ func (Module) Run(ctx context.Context, cfg config.Config, req moduleapi.Request)
 			req.Logger.Warnf("cluster-cilium: the switch could not be checked: %v", err)
 		}
 	}
-	previewCommits.Store(!req.Apply)
+	if !req.Apply {
+		previewDriver.Store(config.CiliumDriver)
+	}
 	res, err := clusterhelm.RunNoop(ctx, cfg, req, true, releaseName, Namespace)
 	res.Changes = append(changes, res.Changes...)
 	return res, err
@@ -152,7 +182,7 @@ func takeOver(ctx context.Context, cfg config.Config, executor *host.Executor) (
 		}
 		// Written before flannel goes: a run that dies in between resumes
 		// the switch whatever heat-params says by then.
-		commitment, err := executor.EnsureFile(config.AdoptedDriverFile, []byte(config.CiliumDriver+"\n"), 0o644)
+		commitment, err := commit(executor, cfg, config.CiliumDriver)
 		if err != nil {
 			return nil, fmt.Errorf("record the switch to Cilium: %w", err)
 		}
@@ -160,7 +190,24 @@ func takeOver(ctx context.Context, cfg config.Config, executor *host.Executor) (
 			changes = append(changes, *commitment)
 		}
 	}
+	// Left by a return to flannel that has not finished: once Cilium runs
+	// again its init container must not clear the node under it.
+	retiring, err := daemonSetExists(executor, Namespace, RetireDaemonSet)
+	if err != nil {
+		return changes, fmt.Errorf("look up the Cilium retire DaemonSet: %w", err)
+	}
+	if retiring {
+		if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "delete", "daemonset", RetireDaemonSet,
+			"--ignore-not-found=true", deleteTimeout); err != nil {
+			return changes, fmt.Errorf("remove the Cilium retire DaemonSet: %w", err)
+		}
+		changes = append(changes, host.Change{Action: host.ActionDelete, Summary: "stopped clearing Cilium from the nodes"})
+	}
 	if len(live) == 0 {
+		if retiring {
+			// Pods started on the nodes it cleared are not on Cilium.
+			return changes, recordMigration(executor, config.FlannelDriver)
+		}
 		return changes, nil
 	}
 	if err := removeFlannel(executor, live); err != nil {
@@ -199,26 +246,19 @@ func daemonSetExists(executor *host.Executor, namespace, name string) (bool, err
 }
 
 func removeFlannel(executor *host.Executor, namespaces []string) error {
-	// Recreated, not kept: the wait for the rollout is dated from it, also
-	// when this resumes an older switch.
-	if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "delete", "configmap", MigrationConfigMap,
-		"--ignore-not-found=true"); err != nil {
-		return fmt.Errorf("reset the CNI migration marker: %w", err)
-	}
-	if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "create", "configmap", MigrationConfigMap,
-		"--from-literal=from=flannel"); err != nil {
-		return fmt.Errorf("record the CNI migration: %w", err)
+	if err := recordMigration(executor, config.FlannelDriver); err != nil {
+		return err
 	}
 
 	for _, ns := range namespaces {
 		if err := executor.Run(kubectl, kubeconfig, "-n", ns, "delete", "daemonset", flannelDS,
-			"--ignore-not-found=true", flannelTimeout); err != nil {
+			"--ignore-not-found=true", deleteTimeout); err != nil {
 			return fmt.Errorf("remove flannel from %s: %w", ns, err)
 		}
 		// A pod on a node that is down never finishes terminating; flannel
 		// only sets its devices up at start, so a late exit is harmless.
 		if err := executor.Run(kubectl, kubeconfig, "-n", ns, "wait", "--for=delete", "pod", "-l", flannelLabel,
-			flannelTimeout); err != nil && executor.Logger != nil {
+			deleteTimeout); err != nil && executor.Logger != nil {
 			executor.Logger.Warnf("cluster-cilium: flannel pods of %s still terminating: %v", ns, err)
 		}
 	}
@@ -243,7 +283,7 @@ func preflight(ctx context.Context, cfg config.Config, executor *host.Executor) 
 		return fmt.Sprintf("nodes run a kernel older than the Linux %d.%d Cilium needs: %s",
 			minKernel[0], minKernel[1], strings.Join(old, ", ")), nil
 	}
-	if err := probeChartRepo(ctx); err != nil {
+	if err := probeChartRepo(ctx, repoURL); err != nil {
 		return fmt.Sprintf("the Cilium chart repository %s is unreachable: %v", repoURL, err), nil
 	}
 	// Without them no agent ever starts, and flannel is gone by then.
@@ -288,10 +328,10 @@ func oldKernelNodes(nodes string) []string {
 	return old
 }
 
-var probeChartRepo = func(ctx context.Context) error {
+var probeChartRepo = func(ctx context.Context, repo string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, repoURL+"index.yaml", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, repo+"index.yaml", nil)
 	if err != nil {
 		return err
 	}
@@ -439,7 +479,8 @@ func anonymousToken(ctx context.Context, challenge, repository string) string {
 
 func (Module) Register(ctx *pulumi.Context, name string, heat *moduleapi.HeatParamsComponent, opts ...pulumi.ResourceOption) (pulumi.Resource, error) {
 	cfg := heat.Cfg
-	if !cfg.IsFirstMaster() || cfg.Shared.NetworkDriver != config.CiliumDriver || !committed() || flannelInTheWay.Load() {
+	wanted := (cfg.Shared.NetworkDriver == config.CiliumDriver && committed()) || CiliumStays(cfg)
+	if !cfg.IsFirstMaster() || !wanted || flannelInTheWay.Load() {
 		return clusterhelm.RegisterSkipped(ctx, "magnum:cluster:Cilium", name, opts...)
 	}
 

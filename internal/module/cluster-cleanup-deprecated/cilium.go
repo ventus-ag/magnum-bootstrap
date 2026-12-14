@@ -37,23 +37,13 @@ var (
 // finishCiliumMigration restarts the pods a flannel to Cilium switch left
 // wired to flannel: Cilium only manages pods whose sandbox it created. It
 // waits for Ready nodes only, and only until the rollout deadline.
-func finishCiliumMigration(ctx context.Context, executor *host.Executor) ([]host.Change, []string, error) {
-	created := func(kind, name string) (string, error) {
-		return executor.RunCapture(kubectl, kubeconfig, "-n", clustercilium.Namespace, "get", kind, name,
-			"--ignore-not-found=true", "-o", "jsonpath={.metadata.creationTimestamp}")
-	}
-	switched, err := created("configmap", clustercilium.MigrationConfigMap)
-	if err != nil {
-		return nil, nil, fmt.Errorf("look up the CNI migration marker: %w", err)
-	}
-	if switched == "" {
-		return nil, nil, nil
-	}
-	installed, err := created("daemonset", clustercilium.DaemonSet)
+func finishCiliumMigration(ctx context.Context, executor *host.Executor, marker clustercilium.Marker) ([]host.Change, []string, error) {
+	installed, err := executor.RunCapture(kubectl, kubeconfig, "-n", clustercilium.Namespace, "get", "daemonset",
+		clustercilium.DaemonSet, "--ignore-not-found=true", "-o", "jsonpath={.metadata.creationTimestamp}")
 	if err != nil {
 		return nil, nil, fmt.Errorf("look up the Cilium DaemonSet: %w", err)
 	}
-	deadline := rolloutDeadline(time.Now(), switched, installed)
+	deadline := rolloutDeadline(time.Now(), marker.Created, installed)
 
 	var (
 		warnings  []string
@@ -261,12 +251,18 @@ func restartFlannelWiredPods(executor *host.Executor, nodes map[string]bool) (sw
 		return sweepResult{}, fmt.Errorf("list the pods: %w", err)
 	}
 
-	var result sweepResult
 	restart, orphans := flannelWiredPods(pods, endpoints, nodes)
+	result := deletePods(executor, restart)
 	for _, pod := range orphans {
 		result.warnings = append(result.warnings, fmt.Sprintf(
 			"pod %s has no controller and is still wired to flannel; recreate it to reconnect it", pod))
 	}
+	return result, nil
+}
+
+// deletePods deletes, in batches, the pods restart maps each namespace to.
+func deletePods(executor *host.Executor, restart map[string][]string) sweepResult {
+	var result sweepResult
 	namespaces := make([]string, 0, len(restart))
 	for ns := range restart {
 		namespaces = append(namespaces, ns)
@@ -285,7 +281,7 @@ func restartFlannelWiredPods(executor *host.Executor, nodes map[string]bool) (sw
 			result.restarted += len(batch)
 		}
 	}
-	return result, nil
+	return result
 }
 
 // flannelWiredPods picks, on the given nodes, the pods that hold a pod

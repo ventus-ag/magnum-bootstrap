@@ -554,23 +554,57 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
   `clustercilium.FlannelStays`; the legacy kube-system flannel cleanup runs
   too. Every master-0 run retries.
 - **The verdict is on disk, not in memory**: `FlannelStays` = Cilium asked
-  for and `/var/lib/magnum/network-driver` absent; Cilium registers only once
-  it exists. A `--target` run skips `Run()` and Pulumi deletes a targeted
+  for and `/var/lib/magnum/network-driver` not saying cilium; `CiliumStays`
+  the reverse. A `--target` run skips `Run()` and Pulumi deletes a targeted
   resource the program left out, so an in-memory verdict uninstalled the live
   flannel (`TestTargetedRunRegistersTheNetworkTheClusterIsOn`). A dry run
-  cannot write the file: `previewCommits` stands in, set from the same
+  cannot write the file: `previewDriver` stands in, set from the same
   read-only checks, so `preview` plans what `up` does.
-- The commitment is written **before** flannel goes: a run that dies in
-  between resumes the switch whatever heat-params says by then (a
-  ResourceGroup rolling update replays a master's stored
-  `NETWORK_DRIVER=flannel` until its batch comes; `config.Load` reports
-  `cilium` once the file exists). After it no preflight runs again. Flannel
-  next to the Cilium DaemonSet on a master-0 without the file is a switch
-  another master-0 left half done and is finished unchecked.
+- **Generation**: the file is `<driver> <generation>` (legacy `cilium` =
+  generation 0). The fork stamps label `network_driver_generation`
+  (`max(now, old+1)`) on every driver change → heat-params
+  `NETWORK_DRIVER_GENERATION` (masters). `config.resolveNetworkDriver` leaves
+  the committed driver only for a strictly newer generation: a ResourceGroup
+  rolling update replays a master's stored, older definition until its batch
+  comes. A commit never lowers the generation.
+- The commitment is written **before** the old CNI goes: a run that dies in
+  between resumes the switch whatever heat-params says by then. After it no
+  preflight runs again. Flannel next to the Cilium DaemonSet on a master-0
+  without the file is a switch another master-0 left half done and is
+  finished unchecked.
+- **Way back** (`handBack`, `handback.go`): preflight (flannel chart repo +
+  `kubecommon.FlannelImages`) → marker `from=cilium` (the resume gate, so it
+  precedes the commit; a replaced master-0 resumes from it) → commit
+  `flannel <gen>` → delete `cilium-operator` (first: it taints every node
+  whose agent goes, `node.cilium.io/agent-not-ready:NoSchedule`, and nothing
+  lifts it once Cilium is gone — live test1 2026-12-14 left all nodes
+  unschedulable) → delete `cilium`/`cilium-envoy` DS → untaint → apply
+  `magnum-cilium-retire` DS (agent image, hostNetwork+hostPID, privileged,
+  `spc_t`) whose init container waits for `cilium-agent` to exit, then clears
+  lxc*/cilium_* links, tc filters, bpffs pins (unpinning tcx links detaches
+  them, the NIC's too), rules/tables 2004-2005, `CILIUM_*` chains via
+  `iptables-restore --noflush` (legacy only if loaded), CNI conf +
+  `*.cilium_bak` → wait ≤3 min for nodes whose kubelet reports (NotReady
+  counts: no CNI conf = NotReady). Manifest goes through a file
+  (`kubectl apply -f`, no stdin in the Executor). Not `cilium-dbg
+  post-uninstall-cleanup --all-state`: it may unmount `/sys/fs/bpf`. A failed
+  handBack sets `ciliumInTheWay`: flannel stays out of that run. `takeOver`
+  deletes a leftover retire DS (its init would clear a live Cilium node) and
+  re-marks `from=flannel`.
+- `cmd/bootstrap` sets `HOME=/root` when empty (root): systemd gives a root
+  service no HOME, and helm then caches under `./.cache` in the read-only `/`
+  of Fedora CoreOS (`looks like ... is not a valid chart repository ... open
+  .cache/helm/repository/...`). Heat runs had HOME; timer runs did not.
 - The program builder calls `Register()` even after a failed `Run()`, so a
   failed `takeOver` sets `flannelInTheWay`: this run does not install Cilium
   next to a flannel nobody retired. The run fails, so nothing is pruned.
-- `cluster-cleanup-deprecated` finishes it while the marker exists: per node,
+- `cluster-cleanup-deprecated` runs the sweep matching the marker's `from`
+  (`finishSwitch`; no `from` = forward). Return sweep (`flannel.go`): per node
+  with a Ready retire pod and Ready flannel pod, delete controller-owned
+  pod-network pods created before the retire init container's `finishedAt`;
+  then delete the retire DS and the marker. Same deadline rule against the
+  flannel DS; zero ready flannel pods = failed phase.
+- Forward: `cluster-cleanup-deprecated` finishes it while the marker exists: per node,
   as its agent becomes ready, deletes controller-owned pods that hold a pod IP
   and no CiliumEndpoint (bare pods: warning), then deletes through that agent
   (`kubectl exec`, best effort) a `cni0` that came back: flannel's CNI conf
@@ -586,8 +620,16 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
 - `chartVersions` must never move Cilium more than one minor per Kubernetes
   minor (upstream supports adjacent-minor upgrades only; the fork limits a
   Cilium cluster to one Kubernetes minor per upgrade). Unit-tested.
-- e2e: FCoS-VM scenario `cilium` (run after `create`; on the ci.yaml `pinned`
-  leg, whose later scenarios then run on Cilium), knob `NETWORK_DRIVER`.
+- e2e: FCoS-VM scenarios `cilium` (after `create`) and `flannel-return`
+  (after `cilium`: newer generation to every node, `assert-flannel`, then an
+  older cilium replay on master-0 must stay on flannel, then zero-change);
+  ci.yaml `pinned` leg runs `cilium ca-rotate upgrade flannel-return
+  periodic`. Knobs `NETWORK_DRIVER`, `NETWORK_DRIVER_GENERATION`.
+- Flannel chart pin + images live in `kubecommon/flannel_chart.go`
+  (cluster-flannel imports cluster-cilium, so not there). The chart reads the
+  CNI plugin image from `image_cni`; cluster-flannel sets `image_cni_plugin`,
+  so that image is never mirrored under `CONTAINER_INFRA_PREFIX` (known,
+  left as is: fixing it changes prefixed clusters' image).
 
 ### Error Handling Philosophy
 - **Must succeed** (cert copy, config write, chmod): return error, halt phase

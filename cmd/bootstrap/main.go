@@ -17,6 +17,11 @@ func main() {
 	// written — instead of the process being killed mid-operation. A second
 	// signal (NotifyContext stops catching after the first) falls through to
 	// the default terminate action as a hard escape hatch.
+	// systemd gives a root service no HOME, and helm then keeps its repository
+	// cache under ./.cache, which on Fedora CoreOS is the read-only /.
+	if os.Getenv("HOME") == "" && os.Geteuid() == 0 {
+		_ = os.Setenv("HOME", "/root")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	os.Exit(app.Main(ctx, os.Args[1:], os.Stdout, os.Stderr))

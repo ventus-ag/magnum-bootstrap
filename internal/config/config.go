@@ -54,23 +54,58 @@ type Config struct {
 	Distro string `json:"distro,omitempty"`
 }
 
-const CiliumDriver = "cilium"
+const (
+	CiliumDriver  = "cilium"
+	FlannelDriver = "flannel"
+)
 
-// AdoptedDriverFile exists on a master-0 that committed the cluster to
-// Cilium: from then on Load reports cilium whatever heat-params says.
+// AdoptedDriverFile holds, on master-0, the network driver it committed the
+// cluster to and the generation of that request: "cilium 1734567890".
 var AdoptedDriverFile = "/var/lib/magnum/network-driver"
+
+// DriverCommitment is what AdoptedDriverFile records.
+type DriverCommitment struct {
+	Driver     string
+	Generation int64
+}
+
+func (c DriverCommitment) String() string {
+	return fmt.Sprintf("%s %d\n", c.Driver, c.Generation)
+}
+
+// CommittedNetworkDriver reads AdoptedDriverFile. A file from before the
+// generation ("cilium") reads as generation 0.
+func CommittedNetworkDriver() (DriverCommitment, bool) {
+	data, err := os.ReadFile(AdoptedDriverFile)
+	if err != nil {
+		return DriverCommitment{}, false
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 || (fields[0] != CiliumDriver && fields[0] != FlannelDriver) {
+		return DriverCommitment{}, false
+	}
+	c := DriverCommitment{Driver: fields[0]}
+	if len(fields) > 1 {
+		c.Generation, _ = strconv.ParseInt(fields[1], 10, 64)
+	}
+	return c, true
+}
 
 // CiliumAdopted reports whether this node committed the cluster to Cilium.
 func CiliumAdopted() bool {
-	data, err := os.ReadFile(AdoptedDriverFile)
-	return err == nil && strings.TrimSpace(string(data)) == CiliumDriver
+	c, ok := CommittedNetworkDriver()
+	return ok && c.Driver == CiliumDriver
 }
 
-func adoptedNetworkDriver(requested string) string {
-	if CiliumAdopted() {
-		return CiliumDriver
+// resolveNetworkDriver is the driver master-0 is asked for. It leaves the
+// committed driver only for a newer generation: Heat replays an older member
+// definition to a master outside the batch it updates.
+func resolveNetworkDriver(requested string, generation int64) string {
+	c, ok := CommittedNetworkDriver()
+	if !ok || requested == c.Driver || generation > c.Generation {
+		return requested
 	}
-	return requested
+	return c.Driver
 }
 
 // IsUbuntu reports whether the node runs Ubuntu (or a Debian derivative).
@@ -124,6 +159,7 @@ type SharedConfig struct {
 	KubeAPIPort               int    `json:"kubeApiPort"`
 	ClusterUUID               string `json:"clusterUuid"`
 	NetworkDriver             string `json:"networkDriver"`
+	NetworkDriverGeneration   int64  `json:"networkDriverGeneration,omitempty"`
 	ContainerRuntime          string `json:"containerRuntime"`
 	SELinuxMode               string `json:"selinuxMode"`
 	ReconcilerVersion         string `json:"reconcilerVersion"`
@@ -588,6 +624,14 @@ func parseFalse(v string) bool {
 
 func parseInt(v string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func parseInt64(v string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil {
 		return 0
 	}

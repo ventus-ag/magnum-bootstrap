@@ -24,6 +24,7 @@ func Load(path string) (Config, error) {
 	}
 
 	sum := sha256.Sum256(content)
+	driverGeneration := parseInt64(raw["NETWORK_DRIVER_GENERATION"])
 	cfg := Config{
 		InputChecksum: hex.EncodeToString(sum[:]),
 		Raw:           raw,
@@ -37,7 +38,8 @@ func Load(path string) (Config, error) {
 			KubeVersion:               raw["KUBE_VERSION"],
 			KubeAPIPort:               parseInt(raw["KUBE_API_PORT"]),
 			ClusterUUID:               raw["CLUSTER_UUID"],
-			NetworkDriver:             adoptedNetworkDriver(raw["NETWORK_DRIVER"]),
+			NetworkDriver:             resolveNetworkDriver(raw["NETWORK_DRIVER"], driverGeneration),
+			NetworkDriverGeneration:   driverGeneration,
 			ContainerRuntime:          raw["CONTAINER_RUNTIME"],
 			SELinuxMode:               raw["SELINUX_MODE"],
 			ReconcilerVersion:         raw["RECONCILER_VERSION"],

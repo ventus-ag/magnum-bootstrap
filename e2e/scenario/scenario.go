@@ -127,6 +127,9 @@ type Config struct {
 	DNSServiceIP       string // default 10.254.0.10
 	DNSClusterDomain   string // default cluster.local
 	KubeAPIPort        int    // default 6443
+
+	// NetworkDriverGeneration dates the last network_driver change (default 0).
+	NetworkDriverGeneration string
 }
 
 // InstanceName is the node's Magnum instance name. Masters must end in
@@ -147,6 +150,9 @@ func (c Config) withDefaults() Config {
 	}
 	if d.ContainerRuntime == "" {
 		d.ContainerRuntime = "containerd"
+	}
+	if d.NetworkDriverGeneration == "" {
+		d.NetworkDriverGeneration = "0"
 	}
 	if d.NetworkDriver == "" {
 		d.NetworkDriver = "flannel"
@@ -253,6 +259,7 @@ func (c Config) pairs() []KV {
 	put("KUBE_SERVICE_ACCOUNT_PRIVATE_KEY", c.SAPrivateKey)
 	put("CA_ROTATION_ID", caRotationID)
 	put("NETWORK_DRIVER", c.NetworkDriver)
+	put("NETWORK_DRIVER_GENERATION", c.NetworkDriverGeneration)
 	put("FLANNEL_NETWORK_CIDR", c.FlannelNetworkCIDR)
 	put("FLANNEL_BACKEND", "vxlan")
 	put("PODS_NETWORK_CIDR", c.PodsNetworkCIDR)
