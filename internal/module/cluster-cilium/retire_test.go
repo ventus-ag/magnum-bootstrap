@@ -38,6 +38,7 @@ case "$*" in
   *"get daemonset"*"-o name") [ -e "$dir/ds-$3-$6" ] && echo "daemonset.apps/$6"; exit 0 ;;
   *"get daemonset"*) cat "$dir/ds-$3-$6" 2>/dev/null; exit 0 ;;
   *"get configmap"*) cat "$dir/marker" 2>/dev/null; exit 0 ;;
+  *"get nodes"*"spec.taints"*) cat "$dir/taints" 2>/dev/null; exit 0 ;;
   *"get nodes"*) cat "$dir/nodes" ;;
   *"get pods"*) cat "$dir/retired" 2>/dev/null; exit 0 ;;
   *"delete configmap magnum-cni-migration"*) rm -f "$dir/marker" ;;

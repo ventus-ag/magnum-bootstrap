@@ -92,6 +92,33 @@ func TestHandBackStopsCiliumAndClearsTheNodes(t *testing.T) {
 	}
 }
 
+// The operator taints every node whose agent is gone, and nothing lifts the
+// taint once it is gone too: no pod would schedule any more.
+func TestHandBackStopsTheOperatorFirstAndLiftsItsTaint(t *testing.T) {
+	c := newCiliumCluster(t)
+	c.touch("taints", "node-a\tnode-role.kubernetes.io/control-plane node.cilium.io/agent-not-ready\n"+
+		"node-b\tnode.cilium.io/agent-not-ready\nnode-c\t\nBad_Node\tnode.cilium.io/agent-not-ready\n")
+
+	if _, err := c.handBack(); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := c.read("calls")
+	operator := strings.Index(calls, "delete deployment cilium-operator")
+	agents := strings.Index(calls, "delete daemonset cilium ")
+	if operator < 0 || agents < 0 || operator > agents {
+		t.Errorf("operator deleted at %d, agents at %d: want the operator first", operator, agents)
+	}
+	for _, want := range []string{"taint nodes node-a node.cilium.io/agent-not-ready-", "taint nodes node-b node.cilium.io/agent-not-ready-"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("missing %q in:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "taint nodes node-c") || strings.Contains(calls, "Bad_Node") {
+		t.Errorf("untainted a node without the taint or with an invalid name:\n%s", calls)
+	}
+}
+
 // The marker is what resumes a return once the commitment says flannel: it
 // must exist before the commitment does.
 func TestHandBackRecordsTheMarkerBeforeTheCommitment(t *testing.T) {

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,9 +27,18 @@ const (
 	AgentLabel     = "k8s-app=" + DaemonSet
 	envoyDaemonSet = "cilium-envoy"
 
+	operatorDeployment = "cilium-operator"
+	operatorLabel      = "io.cilium/app=operator"
+	// The operator taints every node whose agent is not ready; nothing
+	// removes the taint once Cilium is gone.
+	agentNotReadyTaint = "node.cilium.io/agent-not-ready"
+
 	// MarkerColumns reads MigrationConfigMap as "created<TAB>from".
 	MarkerColumns = `jsonpath={.metadata.creationTimestamp}{"\t"}{.data.from}`
 )
+
+// nodeName is what the API server lets a node be called.
+var nodeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 
 var (
 	// ciliumInTheWay keeps flannel out of a run whose handBack failed: it
@@ -181,6 +192,15 @@ func retireCilium(ctx context.Context, cfg config.Config, executor *host.Executo
 		return nil, fmt.Errorf("look up Cilium: %w", err)
 	}
 	if agents {
+		// The operator first: it would taint each node its agent leaves.
+		if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "delete", "deployment", operatorDeployment,
+			"--ignore-not-found=true", deleteTimeout); err != nil {
+			return nil, fmt.Errorf("remove the Cilium operator: %w", err)
+		}
+		if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "wait", "--for=delete", "pod", "-l", operatorLabel,
+			deleteTimeout); err != nil && executor.Logger != nil {
+			executor.Logger.Warnf("cluster-cilium: Cilium operator still terminating: %v", err)
+		}
 		for _, ds := range []string{DaemonSet, envoyDaemonSet} {
 			if err := executor.Run(kubectl, kubeconfig, "-n", Namespace, "delete", "daemonset", ds,
 				"--ignore-not-found=true", deleteTimeout); err != nil {
@@ -198,6 +218,12 @@ func retireCilium(ctx context.Context, cfg config.Config, executor *host.Executo
 			Summary: "removed the Cilium agents ahead of the flannel install",
 		})
 	}
+
+	untainted, err := clearAgentTaint(executor)
+	if err != nil {
+		return changes, err
+	}
+	changes = append(changes, untainted...)
 
 	manifest, err := json.Marshal(retireDaemonSet(image))
 	if err != nil {
@@ -218,6 +244,28 @@ func retireCilium(ctx context.Context, cfg config.Config, executor *host.Executo
 	}
 	if executor.Apply {
 		waitRetired(ctx, executor)
+	}
+	return changes, nil
+}
+
+// clearAgentTaint removes the operator's agent-not-ready taint from every
+// node that carries it.
+func clearAgentTaint(executor *host.Executor) ([]host.Change, error) {
+	out, err := executor.RunCapture(kubectl, kubeconfig, "get", "nodes", "-o",
+		`jsonpath={range .items[*]}{.metadata.name}{"\t"}{.spec.taints[*].key}{"\n"}{end}`)
+	if err != nil {
+		return nil, fmt.Errorf("list the node taints: %w", err)
+	}
+	var changes []host.Change
+	for line := range strings.SplitSeq(out, "\n") {
+		node, keys, _ := strings.Cut(line, "\t")
+		if !nodeName.MatchString(node) || !slices.Contains(strings.Fields(keys), agentNotReadyTaint) {
+			continue
+		}
+		if err := executor.Run(kubectl, kubeconfig, "taint", "nodes", node, agentNotReadyTaint+"-"); err != nil {
+			return changes, fmt.Errorf("remove the Cilium taint from %s: %w", node, err)
+		}
+		changes = append(changes, host.Change{Action: host.ActionUpdate, Summary: "removed the Cilium agent taint from " + node})
 	}
 	return changes, nil
 }

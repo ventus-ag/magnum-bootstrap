@@ -561,7 +561,10 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
 - **Way back** (`handBack`, `handback.go`): preflight (flannel chart repo +
   `kubecommon.FlannelImages`) → marker `from=cilium` (the resume gate, so it
   precedes the commit; a replaced master-0 resumes from it) → commit
-  `flannel <gen>` → delete `cilium`/`cilium-envoy` DS → apply
+  `flannel <gen>` → delete `cilium-operator` (first: it taints every node
+  whose agent goes, `node.cilium.io/agent-not-ready:NoSchedule`, and nothing
+  lifts it once Cilium is gone — live test1 2026-12-14 left all nodes
+  unschedulable) → delete `cilium`/`cilium-envoy` DS → untaint → apply
   `magnum-cilium-retire` DS (agent image, hostNetwork+hostPID, privileged,
   `spc_t`) whose init container waits for `cilium-agent` to exit, then clears
   lxc*/cilium_* links, tc filters, bpffs pins (unpinning tcx links detaches
@@ -574,6 +577,10 @@ error and retries with a targeted recovery (helpers in `cluster-helm/helper.go`)
   handBack sets `ciliumInTheWay`: flannel stays out of that run. `takeOver`
   deletes a leftover retire DS (its init would clear a live Cilium node) and
   re-marks `from=flannel`.
+- `cmd/bootstrap` sets `HOME=/root` when empty (root): systemd gives a root
+  service no HOME, and helm then caches under `./.cache` in the read-only `/`
+  of Fedora CoreOS (`looks like ... is not a valid chart repository ... open
+  .cache/helm/repository/...`). Heat runs had HOME; timer runs did not.
 - The program builder calls `Register()` even after a failed `Run()`, so a
   failed `takeOver` sets `flannelInTheWay`: this run does not install Cilium
   next to a flannel nobody retired. The run fails, so nothing is pruned.

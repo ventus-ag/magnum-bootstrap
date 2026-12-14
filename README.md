@@ -290,10 +290,12 @@ newer generation. That is again one disruptive reconcile of master-0:
    the flannel images are served. A cluster that fails stays on Cilium, with a
    warning, and every later run tries again.
 2. It records the switch in the ConfigMap (`from=cilium`), commits
-   `flannel <generation>`, deletes the `cilium` and `cilium-envoy`
-   DaemonSets, and starts the `magnum-cilium-retire` DaemonSet in
-   `kube-system` (the agent image, host network, privileged). Its init
-   container waits for the agent to stop, then deletes on its node the
+   `flannel <generation>`, deletes the Cilium operator (it would taint every
+   node whose agent goes with `node.cilium.io/agent-not-ready`, and nothing
+   lifts that taint afterwards), the `cilium` and `cilium-envoy` DaemonSets,
+   removes that taint where it is, and starts the `magnum-cilium-retire`
+   DaemonSet in `kube-system` (the agent image, host network, privileged).
+   Its init container waits for the agent to stop, then deletes on its node the
    Cilium CNI configuration, the `lxc*`, `cilium_host` and `cilium_vxlan`
    devices, the BPF programs (tcx links on the node's own NIC too), the
    policy-routing rules and the `CILIUM_*` iptables chains, whose MASQUERADE

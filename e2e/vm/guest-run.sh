@@ -402,6 +402,7 @@ cmd_assert_flannel() {
     if kc -n kube-system get ds "$left" >/dev/null 2>&1; then err "DaemonSet $left still present"; return 1; fi
   done
   if kc -n kube-system get deploy cilium-operator >/dev/null 2>&1; then err "cilium-operator still present"; return 1; fi
+  if kc get nodes -o jsonpath='{.items[*].spec.taints[*].key}' | grep -q 'node.cilium.io/agent-not-ready'; then err "Cilium agent taint left on a node"; return 1; fi
   if kc -n kube-system get configmap magnum-cni-migration >/dev/null 2>&1; then err "CNI migration marker not cleared"; return 1; fi
   case "$(cat /var/lib/magnum/network-driver 2>/dev/null)" in
     "flannel "*) ;;
