@@ -306,12 +306,13 @@ const ladderScenario = "version-ladder"
 // is CREATEd at rung[0] and upgraded through each subsequent rung, re-running the
 // cloud-controller smoke (LB serves traffic + Cinder PVC resize) at every step.
 // Each entry is a version-pinned Magnum cluster-template name (kube_tag baked in);
-// all nine exist on the ventus cloud (Upper-Austria-M1): every minor from 1.28
-// through 1.36 at its current patch level.
+// all eleven exist on the ventus cloud: every minor from 1.28 through 1.38 at its
+// current patch level. From v1.35.12 on the templates boot Fedora CoreOS 45, so
+// that rung also re-images the workers.
 var defaultVersionLadder = []string{
 	"v1.28.4", "v1.29.14", "v1.30.10", "v1.31.6",
-	"v1.32.2", "v1.33.13", "v1.34.9", "v1.35.6",
-	"v1.36.2",
+	"v1.32.2", "v1.33.13", "v1.34.9", "v1.35.12",
+	"v1.36.8", "v1.37.4", "v1.38.0",
 }
 
 // climbLadder is the per-upgrade target ladder shared by the lifecycle scenarios

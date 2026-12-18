@@ -7,7 +7,7 @@ import (
 )
 
 // TestCorednsVersionMapsResolveAcrossRange guards the per-version maps: every
-// supported k8s minor (1.20–1.36) must resolve a non-empty chart + image, and
+// supported k8s minor (1.20–1.38) must resolve a non-empty chart + image, and
 // every map key must be a well-formed minor.
 func TestCorednsVersionMapsResolveAcrossRange(t *testing.T) {
 	for _, m := range []map[string]string{corednsChartVersions, corednsImageTags} {
@@ -20,7 +20,7 @@ func TestCorednsVersionMapsResolveAcrossRange(t *testing.T) {
 			}
 		}
 	}
-	for minor := 20; minor <= 36; minor++ {
+	for minor := 20; minor <= 38; minor++ {
 		tag := fmt.Sprintf("v1.%d.0", minor)
 		if corednsChartDefault(tag) == "" {
 			t.Errorf("%s: empty coredns chart version", tag)

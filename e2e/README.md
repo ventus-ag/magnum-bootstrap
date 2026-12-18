@@ -292,7 +292,8 @@ on its own:
 ```bash
 # Built-in ladder (zero-config on the ventus cloud): create at v1.28.4, then
 #   upgrade → cloud-smoke → autoscale through v1.29.14, v1.30.10, v1.31.6,
-#   v1.32.2, v1.33.13, v1.34.9, v1.35.6, v1.36.2 (8 sequential-minor upgrades):
+#   v1.32.2, v1.33.13, v1.34.9, v1.35.12, v1.36.8, v1.37.4, v1.38.0
+#   (10 sequential-minor upgrades):
 #   nginx LB-serves + PVC-resize + autoscaler up>2/down each rung.
 SCENARIO=version-ladder BOOTSTRAP_BINARY=dist/bootstrap go run ./e2e/cmd/magnum-e2e
 

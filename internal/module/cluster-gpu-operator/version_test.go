@@ -26,10 +26,12 @@ func TestGPUOperatorChartSupportBoundaries(t *testing.T) {
 		"v1.29.0": "v25.3.4",
 		"v1.31.0": "v25.3.4",
 		"v1.32.0": "v26.3.3",
-		"v1.33.0": "v26.7.2",
-		"v1.34.0": "v26.7.2",
-		"v1.35.6": "v26.7.2",
-		"v1.36.2": "v26.7.2",
+		"v1.33.0": "v26.7.3",
+		"v1.34.0": "v26.7.3",
+		"v1.35.6": "v26.7.3",
+		"v1.36.2": "v26.7.3",
+		"v1.37.4": "v26.7.3",
+		"v1.38.0": "v26.7.3",
 	} {
 		if got := config.LookupByKubeVersion(gpuOperatorChartVersions, tag); got != want {
 			t.Errorf("%s: chart %q, want %q", tag, got, want)

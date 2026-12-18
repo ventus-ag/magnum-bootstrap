@@ -14,7 +14,9 @@ import (
 // cluster-autoscaler container image tag.
 // Source: https://github.com/kubernetes/autoscaler/releases
 var autoscalerImageTags = map[string]string{
-	"1.35": "1.35.0",
+	"1.37": "1.37.0",
+	"1.36": "1.36.2",
+	"1.35": "1.35.3",
 	"1.34": "1.34.3",
 	"1.33": "1.33.4",
 	"1.32": "1.32.7",
@@ -37,6 +39,8 @@ var autoscalerImageTags = map[string]string{
 // autoscalerChartVersions maps Kubernetes minor version to the matching
 // cluster-autoscaler Helm chart version.
 var autoscalerChartVersions = map[string]string{
+	"1.37": "9.61.0",
+	"1.36": "9.59.0",
 	"1.35": "9.55.1",
 	"1.34": "9.51.0",
 	"1.33": "9.47.0",

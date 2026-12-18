@@ -23,7 +23,9 @@ import (
 // node-problem-detector image tag.
 // Source: https://github.com/kubernetes/node-problem-detector/releases
 var npdImageTags = map[string]string{
-	"1.35": "v1.35.2",
+	"1.37": "v1.37.0",
+	"1.36": "v1.36.1",
+	"1.35": "v1.35.4",
 	"1.34": "v1.34.3",
 	// NPD adopted Kubernetes-aligned versioning at 1.34; before that the
 	// current release line was v0.8.x, compatible with a broad range of
@@ -36,6 +38,8 @@ var npdImageTags = map[string]string{
 // magnum-auto-healer image tag.
 // Update: https://explore.ggcr.dev/?repo=registry.k8s.io%2Fprovider-os%2Fmagnum-auto-healer
 var autoHealerTags = map[string]string{
+	"1.37": "v1.37.1",
+	"1.36": "v1.36.0",
 	"1.35": "v1.35.0",
 	"1.34": "v1.34.1",
 	"1.33": "v1.33.1",

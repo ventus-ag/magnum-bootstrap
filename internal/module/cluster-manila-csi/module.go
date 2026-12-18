@@ -17,6 +17,8 @@ import (
 // manilaCSIChartVersions maps K8s minor version to the Manila CSI Helm chart version.
 // Source: helm search repo cpo/openstack-manila-csi --versions
 var manilaCSIChartVersions = map[string]string{
+	"1.37": "2.37.1",
+	"1.36": "2.36.3",
 	"1.35": "2.35.0",
 	"1.34": "2.34.2",
 	"1.33": "2.33.1",

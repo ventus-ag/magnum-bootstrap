@@ -14,6 +14,8 @@ import (
 // occmChartVersions maps K8s minor version to the OCCM Helm chart version.
 // Source: helm search repo cpo/openstack-cloud-controller-manager --versions
 var occmChartVersions = map[string]string{
+	"1.37": "2.37.1",
+	"1.36": "2.36.5",
 	"1.35": "2.35.0",
 	"1.34": "2.34.2",
 	"1.33": "2.33.1",
@@ -32,6 +34,8 @@ var occmChartVersions = map[string]string{
 // openstack-cloud-controller-manager image tag.
 // Update: https://explore.ggcr.dev/?repo=registry.k8s.io%2Fprovider-os%2Fopenstack-cloud-controller-manager
 var occmImageTags = map[string]string{
+	"1.37": "v1.37.1",
+	"1.36": "v1.36.0",
 	"1.35": "v1.35.0",
 	"1.34": "v1.34.1",
 	"1.33": "v1.33.1",
