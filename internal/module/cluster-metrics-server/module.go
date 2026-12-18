@@ -14,6 +14,7 @@ import (
 // Helm chart version.
 // Source: helm search repo metrics-server/metrics-server --versions
 var metricsServerChartVersions = map[string]string{
+	"1.36": "3.14.0",
 	"1.35": "3.13.0",
 	"1.34": "3.13.0",
 	"1.33": "3.13.0",

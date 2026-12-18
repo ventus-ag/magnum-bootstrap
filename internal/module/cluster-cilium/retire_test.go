@@ -149,7 +149,7 @@ func TestTakeOverRefusesAnUnfitClusterUntouched(t *testing.T) {
 		},
 		"operator image missing": func(fakeCluster) {
 			probeImage = func(_ context.Context, image string) error {
-				if image == "quay.io/cilium/operator-generic:v1.20.5" {
+				if image == "quay.io/cilium/operator-generic:v1.20.6" {
 					return errors.New("the registry does not have it")
 				}
 				return nil

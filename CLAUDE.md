@@ -845,7 +845,9 @@ outside the `scenarios` map but is still part of `allScenarios` — `scenarioRun
 the env falls back to `SCENARIO=all`, build-from-source). Default
 ladder (built-in, zero-config on the ventus cloud, all templates version-pinned):
 `v1.28.4 → v1.29.14 → v1.30.10 → v1.31.6 → v1.32.2 → v1.33.13 → v1.34.9 →
-v1.35.6 → v1.36.2` (8 upgrades, every minor 1.28–1.36 at its current patch).
+v1.35.12 → v1.36.8 → v1.37.4 → v1.38.0` (10 upgrades, every minor 1.28–1.38 at
+its current patch; v1.35.12+ templates boot FCoS 45, so that rung re-images the
+workers).
 Override with `UPGRADE_LADDER` (ordered comma list of
 template names) + `CLUSTER_TEMPLATE` (the create version). When `UPGRADE_LADDER`
 is empty the built-in ladder OWNS the create version too (`v1.28.4`), overriding

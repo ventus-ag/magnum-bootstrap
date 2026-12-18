@@ -417,10 +417,10 @@ func TestSetFlags(t *testing.T) {
 	}
 }
 
-// TestDefaultVersionLadder pins the requested 1.28→1.36 walk: 9 version-pinned
+// TestDefaultVersionLadder pins the requested 1.28→1.38 walk: 11 version-pinned
 // rungs in order (rung[0] is the create template, the rest the upgrade ladder).
 func TestDefaultVersionLadder(t *testing.T) {
-	want := []string{"v1.28.4", "v1.29.14", "v1.30.10", "v1.31.6", "v1.32.2", "v1.33.13", "v1.34.9", "v1.35.6", "v1.36.2"}
+	want := []string{"v1.28.4", "v1.29.14", "v1.30.10", "v1.31.6", "v1.32.2", "v1.33.13", "v1.34.9", "v1.35.12", "v1.36.8", "v1.37.4", "v1.38.0"}
 	if len(defaultVersionLadder) != len(want) {
 		t.Fatalf("defaultVersionLadder has %d rungs, want %d", len(defaultVersionLadder), len(want))
 	}

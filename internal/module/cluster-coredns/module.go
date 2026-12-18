@@ -309,6 +309,9 @@ var corednsChartVersions = map[string]string{
 // kubeadm bundles. Tags use "v" prefix matching registry.k8s.io/coredns/coredns.
 // Source: kubernetes/kubernetes cmd/kubeadm/app/constants/constants.go
 var corednsImageTags = map[string]string{
+	"1.38": "v1.15.0",
+	"1.37": "v1.14.6",
+	"1.36": "v1.14.2",
 	"1.35": "v1.13.1",
 	"1.34": "v1.12.1",
 	"1.33": "v1.12.0",

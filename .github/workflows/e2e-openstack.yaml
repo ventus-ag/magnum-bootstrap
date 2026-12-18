@@ -143,7 +143,7 @@ jobs:
   e2e-openstack:
     name: e2e-openstack
     runs-on: self-hosted
-    # The "all" sweep includes the full version-ladder walk (create@1.20 + 7
+    # The "all" sweep includes the full version-ladder walk (create@1.28 + 10
     # rungs × upgrade/cloud-smoke/autoscale) after the shorter default scenarios,
     # so it can run several hours. Override GitHub's 6h default with a generous cap.
     timeout-minutes: 720

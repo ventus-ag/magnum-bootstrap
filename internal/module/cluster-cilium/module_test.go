@@ -22,9 +22,9 @@ func TestChartVersionFollowsKubernetes(t *testing.T) {
 		"v1.31.6":  "1.18.17",
 		"v1.32.2":  "1.19.11",
 		"v1.33.13": "1.19.11",
-		"v1.34.9":  "1.20.5",
-		"v1.36.2":  "1.20.5",
-		"v1.40.0":  "1.20.5",
+		"v1.34.9":  "1.20.6",
+		"v1.36.2":  "1.20.6",
+		"v1.40.0":  "1.20.6",
 	} {
 		if got := chartVersion(kubeTag); got != want {
 			t.Errorf("chartVersion(%s) = %s, want %s", kubeTag, got, want)

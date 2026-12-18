@@ -92,7 +92,7 @@ func CiliumStays(cfg config.Config) bool {
 var chartVersions = map[string]string{
 	"1.30": "1.18.17",
 	"1.32": "1.19.11",
-	"1.34": "1.20.5",
+	"1.34": "1.20.6",
 }
 
 // flannelNamespaces hold the Helm release and the pre-Helm manifest flannel.

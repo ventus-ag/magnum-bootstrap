@@ -15,6 +15,8 @@ import (
 // openstack-cinder-csi Helm chart version.
 // Update: https://github.com/kubernetes/cloud-provider-openstack/releases
 var cinderCSIChartVersions = map[string]string{
+	"1.37": "2.37.1",
+	"1.36": "2.36.5",
 	"1.35": "2.35.0",
 	"1.34": "2.34.3",
 	"1.33": "2.33.1",
